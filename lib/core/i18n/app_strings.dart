@@ -227,6 +227,20 @@ class S {
       _t('所有頁面 (共 $n 頁)', 'All pages ($n)');
 
   String get selectPages => _t('選取多頁', 'Select pages');
+  String get copySelectedPages =>
+      _t('複製選取的頁面', 'Copy selected pages');
+  String pagesCopied(int n) => _t(
+    '已複製 $n 頁，可在「＋」選單貼上',
+    'Copied $n ${_n(n, 'page', 'pages')} — paste from the ＋ menu',
+  );
+  String pastePagesAfter(int n) => n <= 0
+      ? _t('在此頁後貼上頁面', 'Paste pages after this one')
+      : _t('在此頁後貼上 $n 頁', 'Paste $n ${_n(n, 'page', 'pages')} after this one');
+  String pagesPasted(int n) =>
+      _t('已貼上 $n 頁', 'Pasted $n ${_n(n, 'page', 'pages')}');
+  String get dragToReorderHint =>
+      _t('長按縮圖並拖曳，可調整頁面順序', 'Long-press a page and drag to reorder');
+  String pageMovedTo(int n) => _t('已移到第 $n 頁', 'Moved to page $n');
   String selectedPagesCount(int n) => _t('已選 $n 頁', '$n selected');
   String get selectAll => _t('全選', 'Select all');
   String get deselectAll => _t('取消全選', 'Deselect all');

@@ -38,8 +38,12 @@ class PageImage {
   ui.Rect get bounds => rotation == 0 ? rect : frame.bounds;
 
   /// 複製 (筆記本副本用)：共用同一個圖檔，解碼後的 ui.Image 各自持有
-  PageImage copy() =>
-      PageImage(id: id, fileName: fileName, rect: rect, rotation: rotation);
+  PageImage copy({String? id}) => PageImage(
+    id: id ?? this.id,
+    fileName: fileName,
+    rect: rect,
+    rotation: rotation,
+  );
 
   Map<String, dynamic> toJson() => {
     'id': id,

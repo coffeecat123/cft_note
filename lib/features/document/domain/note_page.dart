@@ -63,10 +63,13 @@ class NotePage {
   /// 深層複製：筆劃完全獨立。
   /// 不複製 undo/redo (命令物件指向原筆劃)，也不複製 ui.Image
   /// (影像需各自持有、各自 dispose，之後由 PDF 重新渲染)。
-  NotePage copy() => NotePage(
-    id: id,
+  ///
+  /// [id] 給新頁面一個新的 id (貼上頁面時用)；[imageId] 不為 null 時，
+  /// 每張圖片也會換新的 id (圖檔本身仍共用)。
+  NotePage copy({String? id, String Function()? imageId}) => NotePage(
+    id: id ?? this.id,
     strokes: strokes.map((s) => s.copy()).toList(),
-    images: images.map((i) => i.copy()).toList(),
+    images: images.map((i) => i.copy(id: imageId?.call())).toList(),
     pdfFilePath: pdfFilePath,
     pdfPageNumber: pdfPageNumber,
     renderedScale: renderedScale,

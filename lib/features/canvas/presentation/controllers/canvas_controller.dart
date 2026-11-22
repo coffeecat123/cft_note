@@ -1184,6 +1184,73 @@ class CanvasController extends ChangeNotifier {
   }
 
   // ==========================================
+  // ★ 頁面複製 / 貼上 / 調整順序
+  //   - 剪貼簿是 static：可以在不同筆記本 (分頁) 之間複製頁面再貼上
+  //   - 複製時存的是深層複本，之後原頁再怎麼改都不影響；
+  //     每次貼上再複製一份，所以同一份剪貼簿可以重複貼上
+  // ==========================================
+  static List<NotePage> _pageClipboard = [];
+  static int _pageSeq = 0;
+
+  bool get hasPageClipboard => _pageClipboard.isNotEmpty;
+  int get pageClipboardCount => _pageClipboard.length;
+
+  /// 複製指定頁面 (依頁碼順序放進剪貼簿)，回傳實際複製的頁數
+  int copyPages(Set<int> indices) {
+    final sorted = indices.where((i) => i >= 0 && i < pages.length).toList()
+      ..sort();
+    if (sorted.isEmpty) return 0;
+    _saveCurrentPageState(); // 目前頁正在編輯的筆劃先同步回 page
+    _pageClipboard = [for (final i in sorted) pages[i].copy()];
+    return _pageClipboard.length;
+  }
+
+  /// 把剪貼簿裡的頁面貼在目前頁之後，並跳到第一張貼上的頁面。回傳貼上的頁數
+  int pastePagesAfterCurrent() {
+    if (_pageClipboard.isEmpty) return 0;
+    syncCurrentToFocus();
+    _saveCurrentPageState();
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final fresh = <NotePage>[
+      for (final src in _pageClipboard)
+        src.copy(
+          id: 'page_${stamp}_${_pageSeq++}',
+          imageId: PageImageStore.newId,
+        )..bookmarked = false,
+    ];
+    pages.insertAll(currentPageIndex + 1, fresh);
+    _markDirty();
+    _loadPageState(currentPageIndex + 1);
+    if (isContinuous) _placeCurrent();
+    _showHudMessage(S.current.pagesPasted(fresh.length), icon: Icons.content_paste);
+    return fresh.length;
+  }
+
+  /// 把第 [from] 頁搬到第 [to] 頁的位置 (0-based，其餘頁面順移)。
+  /// 目前正在看的那一頁不變 (頁碼會跟著它的新位置更新)。
+  void movePage(int from, int to) {
+    if (from == to ||
+        from < 0 ||
+        to < 0 ||
+        from >= pages.length ||
+        to >= pages.length) {
+      return;
+    }
+    _saveCurrentPageState();
+    final current = pages[currentPageIndex];
+    pages.insert(to, pages.removeAt(from));
+    // 頁面位置快取只看頁數與顯示模式，順序換了頁數不變，必須手動作廢，
+    // 否則連續模式會用舊順序的位置排版 (大小不同的頁面就會錯位)
+    _origins = null;
+    _markDirty();
+    _loadPageState(pages.indexOf(current));
+    if (isContinuous) {
+      _placeCurrent();
+      _syncVisiblePages(); // 位置變了，可視頁面 (要載入底圖的) 也要重算
+    }
+  }
+
+  // ==========================================
   // ★ 空白頁背景 (紙張顏色 + 格線)
   //   - 可只改目前頁，或一次改此筆記本的所有空白頁 (PDF 頁面不受影響)
   //   - 每次修改都記成「上次修改的樣式」(存進偏好設定)，

@@ -1436,6 +1436,8 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
               if (pages != null && pages.isNotEmpty) {
                 await _controller.insertPdfPagesAfterCurrent(pages);
               }
+            } else if (value == 'paste_pages') {
+              _controller.pastePagesAfterCurrent();
             }
           },
           itemBuilder: (ctx) => [
@@ -1446,6 +1448,15 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
             PopupMenuItem(
               value: 'pdf',
               child: Text(s.insertPdfAfter, style: const TextStyle(fontSize: 13)),
+            ),
+            // 貼上「所有頁面」裡複製的頁面 (剪貼簿是空的就反灰)
+            PopupMenuItem(
+              value: 'paste_pages',
+              enabled: _controller.hasPageClipboard,
+              child: Text(
+                s.pastePagesAfter(_controller.pageClipboardCount),
+                style: const TextStyle(fontSize: 13),
+              ),
             ),
           ],
         ),

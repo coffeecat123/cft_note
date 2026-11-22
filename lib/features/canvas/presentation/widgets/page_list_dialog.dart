@@ -2,6 +2,7 @@
 //
 // 頁面列表：縮圖格狀排列 (類似檔案總管的「中圖示」)，附捲軸，點選即跳頁。
 // 尺寸全部依螢幕比例計算；PDF 頁面的縮圖按需渲染、關閉對話框時釋放。
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -46,12 +47,23 @@ class _PageListDialogState extends State<PageListDialog> {
   final Set<String> _imgLoading = {};
   final Set<String> _imgFailed = {};
 
-  // 多選刪除
+  // 多選 (複製 / 刪除)
   bool _selecting = false;
   final Set<int> _selected = {};
 
+  // 拖曳調整順序
+  final GlobalKey _gridKey = GlobalKey();
+  Timer? _autoScroll; // 拖到上 / 下緣時自動捲動
+  int _autoDir = 0; // -1 往上、1 往下、0 不捲
+
+  // 對話框內的短暫提示 (對話框蓋在畫布上，用 SnackBar 會被擋住)
+  String? _toast;
+  Timer? _toastTimer;
+
   @override
   void dispose() {
+    _autoScroll?.cancel();
+    _toastTimer?.cancel();
     _scroll.dispose();
     for (final img in _rendered.values) {
       img.dispose();
@@ -62,6 +74,61 @@ class _PageListDialogState extends State<PageListDialog> {
     }
     _imgs.clear();
     super.dispose();
+  }
+
+  void _showToast(String message) {
+    _toastTimer?.cancel();
+    setState(() => _toast = message);
+    _toastTimer = Timer(const Duration(milliseconds: 2200), () {
+      if (mounted) setState(() => _toast = null);
+    });
+  }
+
+  /// 複製選取的頁面到頁面剪貼簿 (之後在「＋」選單貼上)
+  void _copySelected() {
+    final n = widget.controller.copyPages(Set.of(_selected));
+    if (n == 0) return;
+    setState(() {
+      _selecting = false;
+      _selected.clear();
+    });
+    _showToast(S.of(context).pagesCopied(n));
+  }
+
+  /// 把第 [from] 頁拖到第 [to] 頁的位置
+  void _dropOn(int from, int to) {
+    widget.controller.movePage(from, to);
+    setState(() => _selected.clear());
+    _showToast(S.of(context).pageMovedTo(to + 1));
+  }
+
+  /// 拖曳中：手指靠近清單上 / 下緣就自動往那個方向捲，才能拖到很遠的頁面
+  void _onDragUpdate(DragUpdateDetails d) {
+    final box = _gridKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final y = box.globalToLocal(d.globalPosition).dy;
+    const edge = 64.0;
+    final dir = y < edge ? -1 : (y > box.size.height - edge ? 1 : 0);
+    if (dir == _autoDir) return;
+    _autoDir = dir;
+    _autoScroll?.cancel();
+    _autoScroll = null;
+    if (dir == 0) return;
+    _autoScroll = Timer.periodic(const Duration(milliseconds: 16), (_) {
+      if (!_scroll.hasClients) return;
+      final p = _scroll.position;
+      final next = (p.pixels + _autoDir * 12.0).clamp(
+        p.minScrollExtent,
+        p.maxScrollExtent,
+      );
+      if (next != p.pixels) _scroll.jumpTo(next);
+    });
+  }
+
+  void _endDrag() {
+    _autoScroll?.cancel();
+    _autoScroll = null;
+    _autoDir = 0;
   }
 
   /// 頁面上有圖片但尚未解碼 → 載入縮小版供縮圖使用
@@ -216,23 +283,39 @@ class _PageListDialogState extends State<PageListDialog> {
       child: SizedBox(
         width: dialogW,
         height: dialogH,
-        child: Column(
+        child: Stack(
+          children: [
+        Column(
           children: [
             Padding(
               padding: EdgeInsets.fromLTRB(pad + 4, 12, 8, 8),
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      _selecting
-                          ? s.selectedPagesCount(_selected.length)
-                          : _onlyBookmarks
-                          ? s.bookmarkedPagesTitle(bookmarkCount, pages.length)
-                          : s.allPagesTitle(pages.length),
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _selecting
+                              ? s.selectedPagesCount(_selected.length)
+                              : _onlyBookmarks
+                              ? s.bookmarkedPagesTitle(bookmarkCount, pages.length)
+                              : s.allPagesTitle(pages.length),
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (!_selecting && pages.length > 1)
+                          Text(
+                            s.dragToReorderHint,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: context.cs.onSurfaceVariant,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                   if (_selecting) ...[
@@ -251,6 +334,11 @@ class _PageListDialogState extends State<PageListDialog> {
                             ? s.deselectAll
                             : s.selectAll,
                       ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.copy_rounded, size: 21),
+                      tooltip: s.copySelectedPages,
+                      onPressed: _selected.isEmpty ? null : _copySelected,
                     ),
                     IconButton(
                       icon: const Icon(Icons.delete_outline, size: 22),
@@ -371,6 +459,7 @@ class _PageListDialogState extends State<PageListDialog> {
                     trackVisibility: true,
                     interactive: true,
                     child: GridView.builder(
+                      key: _gridKey,
                       controller: _scroll,
                       padding: EdgeInsets.fromLTRB(pad, pad, pad + 20, pad),
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -388,7 +477,7 @@ class _PageListDialogState extends State<PageListDialog> {
                         _ensureImages(page, cellW);
                         final bg =
                             page.cachedBackgroundImage ?? _rendered[page];
-                        return _buildCell(
+                        final cell = _buildCell(
                           index: i,
                           page: page,
                           bg: bg,
@@ -396,6 +485,13 @@ class _PageListDialogState extends State<PageListDialog> {
                           cellW: cellW,
                           thumbBoxH: thumbBoxH,
                           labelH: labelH,
+                        );
+                        return _wrapDrag(
+                          index: i,
+                          cell: cell,
+                          cellW: cellW,
+                          cellH: cellH,
+                          thumbBoxH: thumbBoxH,
                         );
                       },
                     ),
@@ -406,7 +502,101 @@ class _PageListDialogState extends State<PageListDialog> {
             ),
           ],
         ),
+            if (_toast != null)
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 14,
+                child: IgnorePointer(
+                  child: Center(
+                    child: Material(
+                      color: context.cs.inverseSurface,
+                      borderRadius: BorderRadius.circular(20),
+                      elevation: 4,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 9,
+                        ),
+                        child: Text(
+                          _toast!,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: context.cs.onInverseSurface,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
+    );
+  }
+
+  /// 讓縮圖格可以長按拖曳，也是其他頁面拖過來時的放置目標。
+  /// 放開時，被拖的頁面會移到這一格的位置。
+  Widget _wrapDrag({
+    required int index,
+    required Widget cell,
+    required double cellW,
+    required double cellH,
+    required double thumbBoxH,
+  }) {
+    final canDrag = !_selecting && widget.controller.pages.length > 1;
+
+    final target = DragTarget<int>(
+      onWillAcceptWithDetails: (d) => canDrag && d.data != index,
+      onAcceptWithDetails: (d) => _dropOn(d.data, index),
+      builder: (ctx, candidates, _) {
+        if (candidates.isEmpty) return cell;
+        // 往後拖 → 會落在這格後面 (標在右側)；往前拖 → 落在前面 (標在左側)
+        final fromIdx = candidates.first ?? 0;
+        final after = fromIdx < index;
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            cell,
+            Positioned(
+              top: 0,
+              height: thumbBoxH,
+              left: after ? null : -6,
+              right: after ? -6 : null,
+              width: 4,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: ctx.cs.primary,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    if (!canDrag) return target;
+
+    return LongPressDraggable<int>(
+      data: index,
+      delay: const Duration(milliseconds: 280),
+      hapticFeedbackOnStart: true,
+      maxSimultaneousDrags: 1,
+      onDragUpdate: _onDragUpdate,
+      onDragEnd: (_) => _endDrag(),
+      feedback: Material(
+        color: Colors.transparent,
+        child: Opacity(
+          opacity: 0.9,
+          child: Transform.scale(
+            scale: 1.06,
+            child: SizedBox(width: cellW, height: cellH, child: cell),
+          ),
+        ),
+      ),
+      childWhenDragging: Opacity(opacity: 0.3, child: cell),
+      child: target,
     );
   }
 
