@@ -27,6 +27,7 @@ class PageImageManager {
     required this._zoom, // 1.0 = 100%
     required this._focus,
     required this._onChanged,
+    required this._isInteracting,
   });
 
   final Matrix4 Function() _transform;
@@ -34,6 +35,7 @@ class PageImageManager {
   final double Function() _zoom;
   final PageFocus? Function() _focus;
   final VoidCallback _onChanged;
+  final bool Function() _isInteracting;
 
   NotePage? _shown; // 目前顯示中的頁面
   Set<NotePage> _visible = {}; // 連續捲動模式下，可視範圍內需要底圖的頁面
@@ -152,11 +154,32 @@ class PageImageManager {
   }
 
   /// 手勢結束 / 換頁 / 重設縮放後呼叫：視需要重繪可視區域的高清圖塊
-  void refreshDetail() => unawaited(_updateDetail());
+  ///
+  /// 不是馬上渲染：先等一小段時間，而且手還在動 / 又開始下一個手勢就繼續等。
+  /// 高清圖塊動輒數千萬像素，轉成 ui.Image 要在主執行緒搬一大塊記憶體，
+  /// 連續幾次平移 / 縮放若每次放手都立刻做，就會在下一個手勢一開始時頓一下。
+  void refreshDetail() {
+    _detailTimer?.cancel();
+    _detailTimer = Timer(_detailDelay, _detailTick);
+  }
+
+  static const Duration _detailDelay = Duration(milliseconds: 120);
+  Timer? _detailTimer;
+
+  void _detailTick() {
+    _detailTimer = null;
+    if (_disposed) return;
+    if (_isInteracting()) {
+      _detailTimer = Timer(const Duration(milliseconds: 200), _detailTick);
+      return;
+    }
+    unawaited(_updateDetail());
+  }
 
   /// 控制器銷毀時呼叫
   void dispose() {
     _disposed = true;
+    _detailTimer?.cancel();
     final page = _shown;
     if (page != null) _release(page);
     for (final p in _visible) {

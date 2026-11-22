@@ -72,6 +72,9 @@ class CanvasController extends ChangeNotifier {
   /// 只驅動 Painter / 縮放 HUD 的訊號：雙指縮放時不必重建整個頁面
   final RepaintSignal viewSignal = RepaintSignal();
 
+  /// 倍率膠囊出現 / 換內容專用：手勢一開始只更新膠囊，不必整頁重建
+  final RepaintSignal zoomIndicatorSignal = RepaintSignal();
+
   void _markDirty() {
     currentNotebook.updatedAt = DateTime.now();
     onContentChanged?.call();
@@ -84,6 +87,12 @@ class CanvasController extends ChangeNotifier {
     zoom: () => zoomPercentage / 100,
     focus: _detailFocus,
     onChanged: notifyListeners,
+    // 手指 / 筆還按著、或畫面還在滑動時，不要開始渲染高清圖塊
+    isInteracting: () =>
+        _viewMoving ||
+        _scrollInteracting ||
+        _flinging ||
+        _pointerPositions.isNotEmpty,
   );
 
   List<NotePage> get pages => currentNotebook.pages;
@@ -246,6 +255,8 @@ class CanvasController extends ChangeNotifier {
     final focus = focusPageIndex;
     indices.sort((a, b) => (a - focus).abs().compareTo((b - focus).abs()));
     images.setVisible(indices.take(8).map((i) => pages[i]));
+    // 可視 (含預載邊界) 的頁面，加上前後幾頁：筆劃輪廓先在空檔算好
+    _prewarmPages([...indices, focus + 1, focus - 1, focus + 2]);
   }
 
   /// 連續模式：目前編輯頁 := 畫面上最主要的那一頁 (插入/刪除/翻頁前呼叫)
@@ -297,11 +308,76 @@ class CanvasController extends ChangeNotifier {
     _scrollSettleTimer?.cancel();
     _scrollSettleTimer = Timer(const Duration(milliseconds: 150), () {
       _scrollInteracting = false;
+      _holdRasterBriefly();
       if (showZoomIndicator && hudMessage == null) _startZoomIndicatorFadeout();
       refreshDetail();
       viewSignal.fire(); // 停手後切回向量筆劃
       _scheduleRasterRelease();
     });
+  }
+
+  // ==========================================
+  // ★ 筆劃輪廓預熱
+  //   Stroke.outlinePath 要第一次畫的時候才算 (perfect_freehand 很貴)。
+  //   連續模式捲到一頁新的頁面、或翻到沒看過的頁面時，若在畫面上同步算，
+  //   主執行緒會停住一下，期間的手指移動累積起來，之後畫面一次跳到定位。
+  //   所以「快要看到」的頁面改成在空檔分批先算好：每批最多約 2.5ms，
+  //   批與批之間讓出時間給手勢與繪製。
+  // ==========================================
+  final Expando<bool> _outlinesWarm = Expando<bool>('outlinesWarm');
+  final List<NotePage> _warmQueue = [];
+  Timer? _warmTimer;
+  int _warmCursor = 0; // 隊首那一頁已算到第幾條筆劃
+
+  void _prewarmPages(Iterable<int> indices) {
+    if (_disposed || pages.isEmpty) return;
+    bool added = false;
+    for (final i in indices) {
+      if (i < 0 || i >= pages.length) continue;
+      final p = pages[i];
+      if (_outlinesWarm[p] == true || i == currentPageIndex) continue;
+      if (p.strokes.length < 30) {
+        _outlinesWarm[p] = true; // 筆劃很少，現算也很快
+        continue;
+      }
+      if (_warmQueue.contains(p)) continue;
+      _warmQueue.add(p);
+      added = true;
+    }
+    if (added && _warmTimer == null) {
+      _warmTimer = Timer(Duration.zero, _warmStep);
+    }
+  }
+
+  void _warmStep() {
+    _warmTimer = null;
+    if (_disposed) {
+      _warmQueue.clear();
+      return;
+    }
+    final sw = Stopwatch()..start();
+    while (_warmQueue.isNotEmpty && sw.elapsedMicroseconds < 2500) {
+      final p = _warmQueue.first;
+      final strokes = p.strokes;
+      // 頁面已被刪除、或已變成目前頁 (改用即時筆劃) → 略過
+      if (!pages.contains(p) ||
+          (currentPageIndex < pages.length &&
+              identical(p, pages[currentPageIndex]))) {
+        _warmQueue.removeAt(0);
+        _warmCursor = 0;
+        continue;
+      }
+      if (_warmCursor >= strokes.length) {
+        _outlinesWarm[p] = true;
+        _warmQueue.removeAt(0);
+        _warmCursor = 0;
+        continue;
+      }
+      strokes[_warmCursor++].warmUp();
+    }
+    if (_warmQueue.isNotEmpty) {
+      _warmTimer = Timer(const Duration(milliseconds: 2), _warmStep);
+    }
   }
 
   // ---- 非編輯頁的筆劃 Picture 快取 (編輯頁用 cachedHistoryPicture) ----
@@ -311,14 +387,33 @@ class CanvasController extends ChangeNotifier {
   // 向量 Picture 每一幀都要讓 GPU 重新填色全部筆劃；筆劃一多，縮放就會掉幀。
   // 互動中 (雙指縮放 / 平移 / 滾輪) 改畫「整頁筆劃的點陣圖」，成本與筆劃數量無關；
   // 停手後立刻切回向量，所以靜止時依然銳利。
-  static const int _rasterMinPoints = 3000; // 少於這麼多點的頁面直接畫向量
+  static const int _rasterMinPoints = 1200; // 少於這麼多點的頁面直接畫向量
   static const int _rasterMaxPages = 8;
   final Map<NotePage, StrokeRaster> _rasters = {};
   Timer? _rasterReleaseTimer;
   bool _viewMoving = false; // 雙指真的在縮放 / 平移
   bool _scrollInteracting = false; // 滾輪捲動中 (停手 150ms 後結束)
 
-  bool get isViewInteracting => _viewMoving || _scrollInteracting;
+  // 手剛放開 / 滑動剛停下的緩衝：多留一小段時間畫點陣，之後才切回向量。
+  // 切回向量 = 整頁筆劃重畫一次，若剛好發生在放手 / 停下的那一幀就會頓一下；
+  // 延後到畫面靜止之後再做，使用者就感覺不到 (若這段時間又開始動，就根本不必切)。
+  static const Duration _rasterHold = Duration(milliseconds: 250);
+  DateTime _rasterHoldUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  Timer? _rasterHoldTimer;
+
+  void _holdRasterBriefly() {
+    if (_disposed) return;
+    _rasterHoldUntil = DateTime.now().add(_rasterHold);
+    _rasterHoldTimer?.cancel();
+    _rasterHoldTimer = Timer(_rasterHold + const Duration(milliseconds: 20), () {
+      if (!_disposed && !isViewInteracting) viewSignal.fire(); // 切回向量
+    });
+  }
+
+  bool get isViewInteracting =>
+      _viewMoving ||
+      _scrollInteracting ||
+      DateTime.now().isBefore(_rasterHoldUntil);
 
   /// 互動中回傳「目前可視範圍」的筆劃點陣圖 (解析度 = 螢幕實際像素，不受整頁大小限制)；
   /// [visible] 為可視範圍 (該頁座標，已裁在紙張內)。回傳 null 請直接畫向量。
@@ -340,10 +435,19 @@ class CanvasController extends ChangeNotifier {
         innerL: visible.left, innerT: visible.top,
         innerR: visible.right, innerB: visible.bottom,
       );
-      // 範圍不夠 / 放大後解析度不足 → 重烘；連續縮放時 90ms 內只重烘一次
-      final needs = !covered || r.scale < plan.scale * 0.8;
+      // 範圍不夠 / 放大後解析度不足 → 重烘；連續縮放時 90ms 內只重烘一次。
+      // 重烘 = 把整頁筆劃重畫一次，會讓那一幀變慢；縮放中解析度只是暫時略糊
+      // (停手後會切回向量、恢復銳利)，所以門檻放寬到 0.6，放大一路上的重烘次數
+      // 約減半 (原本每放大 1.25 倍就烘一次，現在約每 1.67 倍)。
+      final needs = !covered || r.scale < plan.scale * 0.6;
       final recent = DateTime.now().difference(r.bakedAt).inMilliseconds < 90;
       rebake = needs && !recent;
+    }
+    // 緩衝期 (手已放開、不是真的在動)：現有點陣還能用就用；要重烘的話寧可直接畫向量，
+    // 不要在這時多花一次整頁重畫
+    if (rebake && !(_viewMoving || _scrollInteracting)) {
+      if (r != null) _rasters[page] = r;
+      return null;
     }
     if (rebake) {
       r?.image?.dispose();
@@ -946,6 +1050,8 @@ class CanvasController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _warmTimer?.cancel();
+    _warmQueue.clear();
     _flinging = false;
     _shapeHoldTimer?.cancel();
     flushPrefs();
@@ -957,8 +1063,10 @@ class CanvasController extends ChangeNotifier {
     _lassoLongPressTimer?.cancel();
     _pasteHoldTimer?.cancel();
     _clearPictureCache();
+    _rasterHoldTimer?.cancel();
     activeRepaintNotifier.dispose();
     viewSignal.dispose();
+    zoomIndicatorSignal.dispose();
     _disposePictureLater(cachedHistoryPicture);
     cachedHistoryPicture = null;
     super.dispose();
@@ -1096,6 +1204,7 @@ class CanvasController extends ChangeNotifier {
     clearSelection();
     _bakeHistoryToPicture();
     notifyListeners();
+    _prewarmPages([currentPageIndex + 1, currentPageIndex - 1, currentPageIndex + 2]);
 
     // 按需載入底圖，完成後若視野是放大的再補上高清圖塊
     await images.loadBase(targetPage);
@@ -2220,7 +2329,9 @@ class CanvasController extends ChangeNotifier {
     hudMessage = null; // 平移時顯示倍率，不顯示殘留的文字訊息
     showZoomIndicator = true;
     _zoomIndicatorTimer?.cancel();
-    if (needsRebuild && !_disposed) notifyListeners();
+    // 只更新膠囊本身 (呼叫端接著都會 viewSignal.fire() 重畫畫布)；
+    // 以前這裡是 notifyListeners()：每次手勢的第一幀都整頁重建，還跟點陣烘焙撞在同一幀
+    if (needsRebuild && !_disposed) zoomIndicatorSignal.fire();
   }
 
   void _panViewBy(Offset delta) {
@@ -2614,6 +2725,7 @@ class CanvasController extends ChangeNotifier {
     _flingVelocity = Offset.zero;
     _flingLastStamp = null;
     _viewMoving = false;
+    _holdRasterBriefly();
     _scheduleRasterRelease();
     if (showZoomIndicator && hudMessage == null) _startZoomIndicatorFadeout();
     if (refresh && !_disposed) {
@@ -2691,6 +2803,7 @@ class CanvasController extends ChangeNotifier {
     if (_isScalingLocked) {
       _isScalingLocked = false;
       _viewMoving = false;
+      _holdRasterBriefly();
       refreshDetail();
       _scheduleRasterRelease();
     }
@@ -3197,11 +3310,8 @@ class CanvasController extends ChangeNotifier {
 
       _previousDistance = currentDistance;
       _previousMidpoint = currentMidpoint;
-      if (needsFullRebuild) {
-        notifyListeners();
-      } else {
-        viewSignal.fire();
-      }
+      if (needsFullRebuild) zoomIndicatorSignal.fire(); // 只更新膠囊，不整頁重建
+      viewSignal.fire();
       return;
     }
     notifyListeners();
@@ -3368,9 +3478,10 @@ class CanvasController extends ChangeNotifier {
         // 放手後順勢滑出去；滑完才補高清渲染 / 切回向量
         _startFling(flingV);
       } else {
-        _viewMoving = false; // 下面的 notifyListeners 會讓筆劃切回向量
+        _viewMoving = false;
         // ★ 雙指縮放放開時，自動向 pdfrx 索取高清渲染
         if (wasScaling) {
+          _holdRasterBriefly(); // 不在放手那一幀切回向量，晚一下再切
           refreshDetail();
           _scheduleRasterRelease();
         }

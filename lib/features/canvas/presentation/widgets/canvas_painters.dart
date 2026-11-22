@@ -9,6 +9,13 @@ import '../../domain/models/stroke_geometry.dart';
 import '../controllers/canvas_controller.dart';
 
 class HistoryLayerPainter extends CustomPainter {
+  // 紙張陰影：由外到內共 5 層 (頁面座標單位)，疊起來近似原本 sigma=16 的模糊陰影
+  static const List<double> _shadowInflate = [32, 22, 14, 8, 3];
+  static const List<int> _shadowAlpha = [4, 5, 6, 6, 6];
+  static final List<Paint> _shadowPaints = [
+    for (final a in _shadowAlpha) Paint()..color = Color.fromARGB(a, 0, 0, 0),
+  ];
+
   final CanvasController controller;
   // 監聽控制器本身 + 縮放/平移訊號 (雙指縮放時整頁不重建，只重繪畫布)
   HistoryLayerPainter(this.controller)
@@ -48,11 +55,13 @@ class HistoryLayerPainter extends CustomPainter {
 
     // 1. 底層陰影 (連續模式頁面很多，且有間隔襯底，不畫模糊陰影以保持順暢)
     // 放大後紙張邊緣多半在畫面外，且模糊半徑會跟著放大 → 高倍率時略過，避免超大離屏緩衝
+    // 以前用 MaskFilter.blur：每一幀都要整頁離屏模糊，平移 / 縮放時很吃 GPU。
+    // 現在改成幾層漸淡的實色矩形疊出一樣的柔邊 (純填色，幾乎沒有成本)。
     if (!continuous && controller.zoomPercentage < 250) {
-      final shadowPaint = Paint()
-        ..color = Colors.black.withAlpha(50)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 16);
-      canvas.drawRect(pageRect.shift(const Offset(0, 6)), shadowPaint);
+      final shadowRect = pageRect.shift(const Offset(0, 6));
+      for (int k = 0; k < _shadowInflate.length; k++) {
+        canvas.drawRect(shadowRect.inflate(_shadowInflate[k]), _shadowPaints[k]);
+      }
     }
 
     // 2. 實心底紙：空白頁用自己的紙張顏色；PDF 頁面維持純白 (底圖會蓋在上面)

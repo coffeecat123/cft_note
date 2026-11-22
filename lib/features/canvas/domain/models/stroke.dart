@@ -104,6 +104,9 @@ class Stroke {
     return _outline ??= _buildOutline();
   }
 
+  /// 預先把輪廓算好並快取 (之後第一次繪製就不必在畫面上同步計算)
+  void warmUp() => outlinePath;
+
   Rect _computeBounds() {
     if (points.isEmpty) return Rect.zero;
     double minX = points.first.x, maxX = minX;

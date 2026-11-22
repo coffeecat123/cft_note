@@ -700,8 +700,18 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
                   ),
                 ),
 
-              if (_controller.showZoomIndicator)
-                Positioned(
+              // 倍率膠囊自己監聽專用訊號：手勢一開始它出現時，不必整頁重建
+              ListenableBuilder(
+                listenable: _controller.zoomIndicatorSignal,
+                builder: (context, _) => !_controller.showZoomIndicator
+                    ? const Positioned(
+                        left: 0,
+                        top: 0,
+                        width: 0,
+                        height: 0,
+                        child: SizedBox.shrink(),
+                      )
+                    : Positioned(
                   top: 20,
                   left: 0,
                   right: 0,
@@ -761,6 +771,7 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
                     ),
                   ),
                 ),
+              ),
             ],
           );
         },
