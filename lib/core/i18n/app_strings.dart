@@ -219,10 +219,11 @@ class S {
       _t('還沒有書籤頁面\n點縮圖右上角的書籤圖示即可加入', 'No bookmarked pages yet\nTap the bookmark icon on a thumbnail to add one');
   String get prevPage => _t('上一頁', 'Previous page');
   String get nextPage => _t('下一頁', 'Next page');
-  String get insertAfterThisPage => _t('在此頁後插入...', 'Insert after this page...');
-  String get insertBlankAfter =>
-      _t('在此頁後插入空白頁', 'Insert blank page after this one');
-  String get insertPdfAfter => _t('在此頁後插入 PDF...', 'Insert PDF after this one...');
+  String get insertAfterThisPage => _t('插入頁面...', 'Insert pages...');
+  String get insertPosBefore => _t('此頁前', 'Before');
+  String get insertPosAfter => _t('此頁後', 'After');
+  String get insertBlank => _t('插入空白頁', 'Insert blank page');
+  String get insertPdf => _t('插入 PDF...', 'Insert PDF...');
   String allPagesTitle(int n) =>
       _t('所有頁面 (共 $n 頁)', 'All pages ($n)');
 
@@ -233,9 +234,9 @@ class S {
     '已複製 $n 頁，可在「＋」選單貼上',
     'Copied $n ${_n(n, 'page', 'pages')} — paste from the ＋ menu',
   );
-  String pastePagesAfter(int n) => n <= 0
-      ? _t('在此頁後貼上頁面', 'Paste pages after this one')
-      : _t('在此頁後貼上 $n 頁', 'Paste $n ${_n(n, 'page', 'pages')} after this one');
+  String pastePagesMenu(int n) => n <= 0
+      ? _t('貼上頁面', 'Paste pages')
+      : _t('貼上 $n 頁', 'Paste $n ${_n(n, 'page', 'pages')}');
   String pagesPasted(int n) =>
       _t('已貼上 $n 頁', 'Pasted $n ${_n(n, 'page', 'pages')}');
   String get dragToReorderHint =>

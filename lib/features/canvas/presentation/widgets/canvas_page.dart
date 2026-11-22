@@ -37,6 +37,9 @@ class CanvasPage extends StatefulWidget {
 }
 
 class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
+  /// 「＋」選單的插入位置：true = 目前頁之前，false = 之後 (選單關掉後仍記住)
+  bool _insertBefore = false;
+
   late final CanvasController _controller;
 
   // ★ 防抖自動存檔：停筆 2 秒後存；連續書寫最久 20 秒也會強制存一次；
@@ -1429,38 +1432,130 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
           icon: const Icon(Icons.add, color: Colors.blueAccent),
           tooltip: s.insertAfterThisPage,
           onSelected: (value) async {
+            final before = _insertBefore;
             if (value == 'blank') {
-              _controller.insertBlankPageAfterCurrent();
+              _controller.insertBlankPage(before: before);
             } else if (value == 'pdf') {
               final pages = await PdfService.pickAndRenderPdf();
               if (pages != null && pages.isNotEmpty) {
-                await _controller.insertPdfPagesAfterCurrent(pages);
+                await _controller.insertPdfPages(pages, before: before);
               }
             } else if (value == 'paste_pages') {
-              _controller.pastePagesAfterCurrent();
+              _controller.pastePages(before: before);
             }
           },
-          itemBuilder: (ctx) => [
-            PopupMenuItem(
-              value: 'blank',
-              child: Text(s.insertBlankAfter, style: const TextStyle(fontSize: 13)),
-            ),
-            PopupMenuItem(
-              value: 'pdf',
-              child: Text(s.insertPdfAfter, style: const TextStyle(fontSize: 13)),
-            ),
-            // 貼上「所有頁面」裡複製的頁面 (剪貼簿是空的就反灰)
-            PopupMenuItem(
-              value: 'paste_pages',
-              enabled: _controller.hasPageClipboard,
-              child: Text(
-                s.pastePagesAfter(_controller.pageClipboardCount),
-                style: const TextStyle(fontSize: 13),
+          itemBuilder: (ctx) {
+            const style = TextStyle(fontSize: 13);
+            final n = _controller.pageClipboardCount;
+            final canPaste = _controller.hasPageClipboard;
+            return [
+              // 最上面先選位置 (切換時選單不會關閉)，下面的動作都套用這個位置
+              _InsertPositionEntry(
+                before: _insertBefore,
+                beforeLabel: s.insertPosBefore,
+                afterLabel: s.insertPosAfter,
+                onChanged: (v) => _insertBefore = v,
               ),
-            ),
-          ],
+              PopupMenuItem(
+                value: 'blank',
+                child: Text(s.insertBlank, style: style),
+              ),
+              PopupMenuItem(
+                value: 'pdf',
+                child: Text(s.insertPdf, style: style),
+              ),
+              // 貼上「所有頁面」裡複製的頁面 (剪貼簿是空的就反灰)
+              PopupMenuItem(
+                value: 'paste_pages',
+                enabled: canPaste,
+                child: Text(s.pastePagesMenu(n), style: style),
+              ),
+            ];
+          },
         ),
       ],
+    );
+  }
+}
+
+/// 「＋」選單最上面的「此頁前 | 此頁後」切換。
+/// 它不是一般選項：點了只改位置、不會關閉選單，所以自己管狀態。
+class _InsertPositionEntry extends PopupMenuEntry<String> {
+  final bool before;
+  final String beforeLabel;
+  final String afterLabel;
+  final ValueChanged<bool> onChanged;
+
+  const _InsertPositionEntry({
+    required this.before,
+    required this.beforeLabel,
+    required this.afterLabel,
+    required this.onChanged,
+  });
+
+  @override
+  double get height => 48;
+
+  @override
+  bool represents(String? value) => false;
+
+  @override
+  State<_InsertPositionEntry> createState() => _InsertPositionEntryState();
+}
+
+class _InsertPositionEntryState extends State<_InsertPositionEntry> {
+  late bool _before = widget.before;
+
+  Widget _segment(String label, bool isBefore) {
+    final cs = Theme.of(context).colorScheme;
+    final selected = _before == isBefore;
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          if (_before == isBefore) return;
+          setState(() => _before = isBefore);
+          widget.onChanged(isBefore);
+        },
+        child: Container(
+          height: 32,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected ? cs.primary : Colors.transparent,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+              color: selected ? cs.onPrimary : cs.onSurface,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: Container(
+        width: 176,
+        padding: const EdgeInsets.all(2),
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Row(
+          children: [
+            _segment(widget.beforeLabel, true),
+            _segment(widget.afterLabel, false),
+          ],
+        ),
+      ),
     );
   }
 }

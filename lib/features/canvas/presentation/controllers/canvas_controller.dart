@@ -1205,11 +1205,13 @@ class CanvasController extends ChangeNotifier {
     return _pageClipboard.length;
   }
 
-  /// 把剪貼簿裡的頁面貼在目前頁之後，並跳到第一張貼上的頁面。回傳貼上的頁數
-  int pastePagesAfterCurrent() {
+  /// 把剪貼簿裡的頁面貼在目前頁之後 ([before] = true 則貼在之前)，
+  /// 並跳到第一張貼上的頁面。回傳貼上的頁數
+  int pastePages({bool before = false}) {
     if (_pageClipboard.isEmpty) return 0;
     syncCurrentToFocus();
     _saveCurrentPageState();
+    final at = before ? currentPageIndex : currentPageIndex + 1;
     final stamp = DateTime.now().microsecondsSinceEpoch;
     final fresh = <NotePage>[
       for (final src in _pageClipboard)
@@ -1218,9 +1220,9 @@ class CanvasController extends ChangeNotifier {
           imageId: PageImageStore.newId,
         )..bookmarked = false,
     ];
-    pages.insertAll(currentPageIndex + 1, fresh);
+    pages.insertAll(at, fresh);
     _markDirty();
-    _loadPageState(currentPageIndex + 1);
+    _loadPageState(at);
     if (isContinuous) _placeCurrent();
     _showHudMessage(S.current.pagesPasted(fresh.length), icon: Icons.content_paste);
     return fresh.length;
@@ -1324,24 +1326,29 @@ class CanvasController extends ChangeNotifier {
     return lastBlankBackground;
   }
 
-  // 在此頁後面插入一頁空白頁
-  void insertBlankPageAfterCurrent() {
+  // 在此頁後面 (或 [before] = true 時前面) 插入一頁空白頁
+  void insertBlankPage({bool before = false}) {
     syncCurrentToFocus();
     _saveCurrentPageState();
+    final at = before ? currentPageIndex : currentPageIndex + 1;
     final newPage = NotePage(
       id: 'page_${DateTime.now().millisecondsSinceEpoch}',
       background: _backgroundForNewPage(),
     );
     // 這裡的 pages.insert 會直接插入 currentNotebook.pages！
-    pages.insert(currentPageIndex + 1, newPage);
+    pages.insert(at, newPage);
     _markDirty();
-    _loadPageState(currentPageIndex + 1);
+    _loadPageState(at);
     if (isContinuous) _placeCurrent();
   }
 
-  Future<void> insertPdfPagesAfterCurrent(List<PdfPageData> pdfPages) async {
+  Future<void> insertPdfPages(
+    List<PdfPageData> pdfPages, {
+    bool before = false,
+  }) async {
     syncCurrentToFocus();
     _saveCurrentPageState();
+    final at = before ? currentPageIndex : currentPageIndex + 1;
 
     final List<NotePage> newPages = [];
     for (int i = 0; i < pdfPages.length; i++) {
@@ -1358,9 +1365,9 @@ class CanvasController extends ChangeNotifier {
       ));
     }
 
-    pages.insertAll(currentPageIndex + 1, newPages);
+    pages.insertAll(at, newPages);
     _markDirty();
-    _loadPageState(currentPageIndex + 1);
+    _loadPageState(at);
     if (isContinuous) _placeCurrent();
   }
 
