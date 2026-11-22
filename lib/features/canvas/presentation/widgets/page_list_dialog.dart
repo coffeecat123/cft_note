@@ -438,23 +438,17 @@ class _PageListDialogState extends State<PageListDialog> {
                   }
 
                   // 捲軸加粗加長，手指才好抓；格子右側留出捲軸的位置
-                  return ScrollbarTheme(
-                    data: ScrollbarThemeData(
-                      thickness: const WidgetStatePropertyAll(10),
-                      radius: const Radius.circular(5),
-                      minThumbLength: 50,
-                      thumbColor: WidgetStatePropertyAll(
-                        context.cs.primary.withAlpha(150),
-                      ),
-                      trackColor: WidgetStatePropertyAll(
-                        context.cs.onSurface.withAlpha(18),
-                      ),
-                      trackBorderColor: const WidgetStatePropertyAll(
-                        Colors.transparent,
-                      ),
-                    ),
-                    child: Scrollbar(
+                  // 用 RawScrollbar：顏色 / 粗細直接指定，不經過 ScrollbarTheme 與平台預設，
+                  // Android 和 iPad 長得一模一樣 (Material Scrollbar 的樣式會被平台 / 主題影響)
+                  return RawScrollbar(
                     controller: _scroll,
+                    thickness: 10,
+                    radius: const Radius.circular(5),
+                    minThumbLength: 50,
+                    thumbColor: context.cs.primary.withAlpha(150),
+                    trackColor: context.cs.onSurface.withAlpha(18),
+                    trackBorderColor: Colors.transparent,
+                    trackRadius: const Radius.circular(5),
                     thumbVisibility: true,
                     trackVisibility: true,
                     interactive: true,
@@ -495,7 +489,6 @@ class _PageListDialogState extends State<PageListDialog> {
                         );
                       },
                     ),
-                  ),
                   );
                 },
               ),
