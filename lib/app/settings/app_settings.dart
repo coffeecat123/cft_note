@@ -10,11 +10,17 @@ import 'package:flutter/material.dart';
 
 import '../../core/i18n/app_strings.dart';
 import '../../features/document/data/storage_service.dart';
+import '../../features/shelf/domain/models/shelf_view_options.dart';
 
 class AppSettings extends ChangeNotifier {
   ThemeMode _themeMode;
   AppLanguage _language;
   double _textScale;
+
+  /// 書架：顯示方式 (小圖示 / 精簡清單)、排序依據、升降序
+  ShelfViewMode shelfViewMode;
+  ShelfSortKey shelfSortKey;
+  bool shelfSortAscending;
 
   /// 可選的文字縮放倍率 (小 / 標準 / 大 / 特大)
   static const List<double> textScaleOptions = [0.85, 1.0, 1.15, 1.3];
@@ -23,6 +29,9 @@ class AppSettings extends ChangeNotifier {
     this._themeMode = ThemeMode.system,
     this._language = AppLanguage.system,
     this._textScale = 1.0,
+    this.shelfViewMode = ShelfViewMode.grid,
+    this.shelfSortKey = ShelfSortKey.modified,
+    this.shelfSortAscending = false,
   }) {
     _syncCurrentStrings();
   }
@@ -36,6 +45,19 @@ class AppSettings extends ChangeNotifier {
     _textScale = scale;
     _save();
     notifyListeners();
+  }
+
+  /// 書架顯示 / 排序變更：只寫入檔案，不 notifyListeners
+  /// (整個 App 的 MaterialApp 都聽這個物件，排序變更不需要讓它整個重建)
+  void saveShelfView({
+    required ShelfViewMode viewMode,
+    required ShelfSortKey sortKey,
+    required bool ascending,
+  }) {
+    shelfViewMode = viewMode;
+    shelfSortKey = sortKey;
+    shelfSortAscending = ascending;
+    _save();
   }
 
   /// 目前生效的字串表 (語言為「跟隨系統」時依系統語系決定)
@@ -73,6 +95,9 @@ class AppSettings extends ChangeNotifier {
         'themeMode': _themeMode.name,
         'language': _language.name,
         'textScale': _textScale,
+        'shelfViewMode': shelfViewMode.name,
+        'shelfSortKey': shelfSortKey.name,
+        'shelfSortAscending': shelfSortAscending,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -90,6 +115,17 @@ class AppSettings extends ChangeNotifier {
         if (v is num && v >= 0.5 && v <= 2.0) return v.toDouble();
         return 1.0;
       }(),
+      shelfViewMode: ShelfViewMode.values.firstWhere(
+        (m) => m.name == json['shelfViewMode'],
+        orElse: () => ShelfViewMode.grid,
+      ),
+      shelfSortKey: ShelfSortKey.values.firstWhere(
+        (k) => k.name == json['shelfSortKey'],
+        orElse: () => ShelfSortKey.modified,
+      ),
+      shelfSortAscending: json['shelfSortAscending'] is bool
+          ? json['shelfSortAscending'] as bool
+          : false,
     );
   }
 

@@ -4,6 +4,7 @@ import 'package:cft_note/features/pdf_import_export/services/pdf_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../../app/settings/app_settings.dart';
 import '../../../../app/settings/settings_dialog.dart';
 import '../../../../app/theme/app_theme.dart';
 import '../../../../core/i18n/app_strings.dart';
@@ -42,7 +43,10 @@ class _ShelfPageState extends State<ShelfPage> {
   @override
   void initState() {
     super.initState();
-    _controller = ShelfController();
+    // initState 不能用 dependOn…，這裡只需要讀一次，用 get… 即可
+    final settings =
+        context.getInheritedWidgetOfExactType<AppSettingsScope>()?.notifier;
+    _controller = ShelfController(settings: settings);
     _controller.addListener(() {
       if (!mounted) return;
       setState(() {});

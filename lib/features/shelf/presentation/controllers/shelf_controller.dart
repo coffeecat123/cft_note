@@ -1,5 +1,6 @@
 // lib/features/shelf/presentation/controllers/shelf_controller.dart
 import 'package:flutter/material.dart';
+import '../../../../app/settings/app_settings.dart';
 import '../../../../core/i18n/app_strings.dart';
 import '../../../canvas/domain/models/canvas_prefs.dart';
 import '../../../document/data/storage_service.dart';
@@ -39,15 +40,23 @@ class ShelfController extends ChangeNotifier {
   }
 
   // ------------------------------------------
-  // 顯示方式與排序 (僅存在記憶體，重開 App 會回到預設)
+  // 顯示方式與排序 (會記錄在全域設定檔，重開 App 後還原)
   // ------------------------------------------
-  ShelfViewMode viewMode = ShelfViewMode.grid;
-  ShelfSortKey sortKey = ShelfSortKey.modified;
-  bool sortAscending = false; // 預設：最近修改的在前
+  final AppSettings? _settings;
+  late ShelfViewMode viewMode;
+  late ShelfSortKey sortKey;
+  late bool sortAscending; // 預設：最近修改的在前
+
+  void _persistView() => _settings?.saveShelfView(
+        viewMode: viewMode,
+        sortKey: sortKey,
+        ascending: sortAscending,
+      );
 
   void setViewMode(ShelfViewMode mode) {
     if (viewMode == mode) return;
     viewMode = mode;
+    _persistView();
     notifyListeners();
   }
 
@@ -57,6 +66,7 @@ class ShelfController extends ChangeNotifier {
     if (newKey == sortKey && newAsc == sortAscending) return;
     sortKey = newKey;
     sortAscending = newAsc;
+    _persistView();
     notifyListeners();
   }
 
@@ -68,6 +78,7 @@ class ShelfController extends ChangeNotifier {
       sortKey = key;
       sortAscending = key == ShelfSortKey.name;
     }
+    _persistView();
     notifyListeners();
   }
 
@@ -105,7 +116,10 @@ class ShelfController extends ChangeNotifier {
     return null;
   }
 
-  ShelfController() {
+  ShelfController({AppSettings? settings}) : _settings = settings {
+    viewMode = settings?.shelfViewMode ?? ShelfViewMode.grid;
+    sortKey = settings?.shelfSortKey ?? ShelfSortKey.modified;
+    sortAscending = settings?.shelfSortAscending ?? false;
     _initAndLoad();
   }
 
