@@ -10,6 +10,7 @@ import '../../../../app/theme/app_theme.dart';
 import '../../../../core/i18n/app_strings.dart';
 import '../../../pdf_import_export/services/image_export_service.dart';
 import '../../../pdf_import_export/services/image_pick_service.dart';
+import '../../../pdf_import_export/services/notebook_file_service.dart';
 import '../../../pdf_import_export/services/pdf_export_service.dart';
 import '../../../pdf_import_export/services/pdf_service.dart';
 import '../../../shelf/presentation/controllers/shelf_controller.dart';
@@ -941,6 +942,8 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
       onSelected: (value) {
         if (value == 'export_pdf') {
           _exportPdf();
+        } else if (value == 'export_note') {
+          _exportNoteFile();
         } else if (value == 'delete_page') {
           _confirmDeleteCurrentPage();
         } else if (value == 'layout') {
@@ -1070,6 +1073,16 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
               ),
               const SizedBox(width: 10),
               Text(s.exportAsPdf, style: const TextStyle(fontSize: 13)),
+            ],
+          ),
+        ),
+        PopupMenuItem<String>(
+          value: 'export_note',
+          child: Row(
+            children: [
+              const Icon(Icons.save_alt_outlined, size: 18, color: Colors.blueAccent),
+              const SizedBox(width: 10),
+              Text(s.exportAsNote, style: const TextStyle(fontSize: 13)),
             ],
           ),
         ),
@@ -1319,6 +1332,18 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
     );
     if (success && mounted) {
       messenger.showSnackBar(SnackBar(content: Text(s.pdfExported)));
+    }
+  }
+
+  Future<void> _exportNoteFile() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final s = S.of(context);
+    _controller.saveCurrentPage();
+    try {
+      final ok = await NotebookFileService.exportNotebook(_controller.currentNotebook);
+      if (ok && mounted) messenger.showSnackBar(SnackBar(content: Text(s.noteExported)));
+    } catch (_) {
+      if (mounted) messenger.showSnackBar(SnackBar(content: Text(s.importPdfFailed)));
     }
   }
 

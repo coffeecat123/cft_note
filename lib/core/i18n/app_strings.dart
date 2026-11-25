@@ -138,6 +138,12 @@ class S {
 
   String get exportingPdf => _t('正在合成向量 PDF...', 'Building vector PDF...');
   String get pdfExported => _t('PDF 匯出成功！', 'PDF exported!');
+  String get editableRestored => _t('已還原為可編輯的筆記本', 'Restored as an editable notebook');
+  String get exportAsNote => _t('匯出為筆記檔 (.cftnote)', 'Export as note file (.cftnote)');
+  String get exportNoteDialogTitle => _t('匯出筆記檔', 'Export note file');
+  String get noteExported => _t('筆記檔匯出成功！', 'Note file exported!');
+  String get importNoteFile => _t('匯入筆記檔 (.cftnote)', 'Import note file (.cftnote)');
+  String get importNoteFailed => _t('這不是有效的筆記檔', 'Not a valid note file');
   String get exportAsPdf => _t('匯出為 PDF', 'Export as PDF');
   String get exportDialogTitle => _t('匯出筆記為 PDF', 'Export notebook as PDF');
 

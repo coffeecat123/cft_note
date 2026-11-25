@@ -1,4 +1,5 @@
 // lib/features/shelf/presentation/widgets/shelf_page.dart
+import 'package:cft_note/features/pdf_import_export/services/notebook_file_service.dart';
 import 'package:cft_note/features/pdf_import_export/services/pdf_export_service.dart';
 import 'package:cft_note/features/pdf_import_export/services/pdf_service.dart';
 import 'package:flutter/material.dart';
@@ -268,6 +269,32 @@ class _ShelfPageState extends State<ShelfPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(s.pdfExported)),
       );
+    }
+  }
+
+  Future<void> _exportNoteFile(Notebook notebook) async {
+    final s = S.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final ok = await NotebookFileService.exportNotebook(notebook);
+      if (ok && mounted) messenger.showSnackBar(SnackBar(content: Text(s.noteExported)));
+    } catch (_) {
+      if (mounted) messenger.showSnackBar(SnackBar(content: Text(s.importPdfFailed)));
+    }
+  }
+
+  Future<void> _importNoteFile() async {
+    final s = S.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final nb = await NotebookFileService.pickAndRestore(
+        folderId: _controller.currentFolderId,
+      );
+      if (nb == null) return;
+      await _controller.addRestoredNotebook(nb);
+      if (mounted) messenger.showSnackBar(SnackBar(content: Text(s.editableRestored)));
+    } catch (_) {
+      if (mounted) messenger.showSnackBar(SnackBar(content: Text(s.importNoteFailed)));
     }
   }
 
@@ -670,6 +697,7 @@ class _ShelfPageState extends State<ShelfPage> {
       onDuplicate: () => _controller.duplicateNotebook(notebook),
       onDelete: () => _showDeleteNotebookDialog(notebook),
       onExport: () => _exportNotebook(notebook),
+      onExportNote: () => _exportNoteFile(notebook),
     );
     return _draggable(
       _DragItem(isFolder: false, id: notebook.id, name: notebook.title),
@@ -814,6 +842,7 @@ class _ShelfPageState extends State<ShelfPage> {
           if (v == 'duplicate') _controller.duplicateNotebook(nb);
           if (v == 'delete') _showDeleteNotebookDialog(nb);
           if (v == 'export') _exportNotebook(nb);
+          if (v == 'export_note') _exportNoteFile(nb);
         },
         itemBuilder: (ctx) => NotebookCard.menuItems(S.of(context)),
       ),
@@ -892,6 +921,8 @@ class _ShelfPageState extends State<ShelfPage> {
           _showCreateFolderDialog();
         } else if (val == 'pdf') {
           await _importPdfAsNotebook();
+        } else if (val == 'cftnote') {
+          await _importNoteFile();
         }
       },
       itemBuilder: (ctx) => [
@@ -916,6 +947,16 @@ class _ShelfPageState extends State<ShelfPage> {
           ),
         ),
         PopupMenuItem(
+          value: 'cftnote',
+          child: Row(
+            children: [
+              const Icon(Icons.upload_file_outlined, color: Colors.green),
+              const SizedBox(width: 8),
+              Text(s.importNoteFile),
+            ],
+          ),
+        ),
+        PopupMenuItem(
           value: 'pdf',
           child: Row(
             children: [
@@ -933,8 +974,20 @@ class _ShelfPageState extends State<ShelfPage> {
   /// 選一個 PDF，直接建立成新筆記本 (以檔名為標題)，放在目前所在的資料夾
   Future<void> _importPdfAsNotebook() async {
     try {
-      final picked = await PdfService.pickPdfWithName();
-      if (picked == null || picked.pages.isEmpty) return;
+      final picked = await PdfService.pickPdfWithName(restoreBundle: true);
+      if (picked == null) return;
+      // 本 App 匯出的「可編輯 PDF」：還原成原本的筆記本 (筆跡仍可編輯)
+      if (picked.bundle != null) {
+        final nb = await picked.bundle!.restore(folderId: _controller.currentFolderId);
+        await _controller.addRestoredNotebook(nb);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(S.of(context).editableRestored)),
+          );
+        }
+        return;
+      }
+      if (picked.pages.isEmpty) return;
       await _controller.createNotebookFromPdf(
         title: picked.title,
         pdfPages: picked.pages,

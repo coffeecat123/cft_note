@@ -42,6 +42,15 @@ class PageImageStore {
     return File('${dir.path}${Platform.pathSeparator}${img.fileName}');
   }
 
+  /// 把已經是 PNG 的圖檔位元組原樣存進圖片資料夾 (還原匯出的 PDF 時用)，回傳新檔名
+  static Future<String> saveBytes(Uint8List bytes) async {
+    final dir = await _dir();
+    final fileName = '${newId()}.png';
+    await File('${dir.path}${Platform.pathSeparator}$fileName')
+        .writeAsBytes(bytes, flush: true);
+    return fileName;
+  }
+
   /// 匯入使用者挑的圖片位元組；格式不支援 / 解碼失敗回傳 null
   static Future<ImportedImage?> importBytes(Uint8List bytes) async {
     ui.ImmutableBuffer? buffer;

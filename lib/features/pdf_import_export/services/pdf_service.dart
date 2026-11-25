@@ -1,14 +1,16 @@
 // lib/features/pdf_import_export/services/pdf_service.dart
 import 'dart:io';
 import 'dart:math' show max;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, listEquals;
 import 'package:flutter/material.dart' show Color;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import '../../../core/engine/tile_planner.dart';
+import 'notebook_bundle.dart';
 
 class PdfPageData {
   final double width;
@@ -104,6 +106,20 @@ class PdfService {
     return name;
   }
 
+  /// 把記憶體中的 PDF 位元組放進 App 倉庫 (內容相同沿用既有檔)，回傳倉庫內檔名
+  static Future<String> importManagedBytes(Uint8List bytes) async {
+    final dir = await _dir();
+    await for (final e in dir.list(followLinks: false)) {
+      if (e is! File || !e.path.toLowerCase().endsWith('.pdf')) continue;
+      if (await e.length() != bytes.length) continue;
+      if (listEquals(await e.readAsBytes(), bytes)) return _nameOnly(e.path);
+    }
+    final name = 'pdf_${DateTime.now().microsecondsSinceEpoch}_${_seq++}.pdf';
+    await File('${dir.path}${Platform.pathSeparator}$name')
+        .writeAsBytes(bytes, flush: true);
+    return name;
+  }
+
   /// 刪除倉庫內的 PDF 檔
   static Future<void> deleteManaged(String stored) async {
     try {
@@ -163,8 +179,11 @@ class PdfService {
   }
 
   /// 挑選本機 PDF：回傳「不含副檔名的檔名」與各頁資訊 (書架直接匯入成新筆記本時用)
-  static Future<({String title, List<PdfPageData> pages})?>
-      pickPdfWithName() async {
+  ///
+  /// [restoreBundle] 為 true 時，若這是本 App 匯出的「可編輯 PDF」(內嵌筆記資料)，
+  /// 不渲染頁面，直接回傳 bundle (pages 為空) 讓呼叫端還原成可編輯筆記本。
+  static Future<({String title, List<PdfPageData> pages, NotebookBundle? bundle})?>
+      pickPdfWithName({bool restoreBundle = false}) async {
     final files = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['pdf'],
@@ -176,6 +195,12 @@ class PdfService {
       RegExp(r'\.pdf$', caseSensitive: false),
       '',
     );
+    if (restoreBundle) {
+      final bundle = NotebookBundle.tryExtract(
+        await File(files.first.path!).readAsBytes(),
+      );
+      if (bundle != null) return (title: title, pages: const <PdfPageData>[], bundle: bundle);
+    }
     // ★ 先複製進 App 倉庫，之後一律用倉庫內的檔名
     final String filePath = await _importCopy(files.first.path!);
     final PdfDocument document;
@@ -214,7 +239,7 @@ class PdfService {
       ));
     }
 
-    return (title: title, pages: pageDataList);
+    return (title: title, pages: pageDataList, bundle: null);
   }
 
   /// ★★★ 核心提速 30 倍：零拷貝直接產出 ui.Image 直通 GPU，徹底刪除 PNG 編解碼！★★★

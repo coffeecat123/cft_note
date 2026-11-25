@@ -12,6 +12,7 @@ class NotebookCard extends StatelessWidget {
   final VoidCallback onDuplicate;
   final VoidCallback onDelete;
   final VoidCallback onExport;
+  final VoidCallback? onExportNote;
 
   const NotebookCard({
     super.key,
@@ -21,6 +22,7 @@ class NotebookCard extends StatelessWidget {
     required this.onDuplicate,
     required this.onDelete,
     required this.onExport,
+    this.onExportNote,
   });
 
   @override
@@ -136,6 +138,7 @@ class NotebookCard extends StatelessWidget {
                   if (val == 'duplicate') onDuplicate();
                   if (val == 'delete') onDelete();
                   if (val == 'export') onExport();
+                  if (val == 'export_note') onExportNote?.call();
                 },
                 itemBuilder: (ctx) => menuItems(s),
               ),
@@ -155,6 +158,16 @@ class NotebookCard extends StatelessWidget {
                 const Icon(Icons.picture_as_pdf_outlined, size: 18, color: Colors.blueAccent),
                 const SizedBox(width: 8),
                 Text(s.exportAsPdf, style: const TextStyle(fontSize: 13, color: Colors.blueAccent)),
+              ],
+            ),
+          ),
+          PopupMenuItem(
+            value: 'export_note',
+            child: Row(
+              children: [
+                const Icon(Icons.save_alt_outlined, size: 18, color: Colors.blueAccent),
+                const SizedBox(width: 8),
+                Text(s.exportAsNote, style: const TextStyle(fontSize: 13, color: Colors.blueAccent)),
               ],
             ),
           ),

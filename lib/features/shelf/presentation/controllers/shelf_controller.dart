@@ -494,6 +494,17 @@ class ShelfController extends ChangeNotifier {
     return newBook;
   }
 
+  /// 把「可編輯 PDF」還原出來的筆記本加進書架 (放在目前所在的資料夾)
+  Future<Notebook> addRestoredNotebook(Notebook restored) async {
+    restored.folderId = currentFolderId;
+    notebooks.insert(0, restored);
+    _dirtyNotebookIds.add(restored.id);
+    _touchFolder(currentFolderId);
+    await _persist();
+    notifyListeners();
+    return restored;
+  }
+
   Future<void> renameNotebook(String id, String newTitle) async {
     final index = notebooks.indexWhere((nb) => nb.id == id);
     if (index != -1 && newTitle.trim().isNotEmpty) {

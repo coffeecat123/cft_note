@@ -10,6 +10,7 @@ import '../../canvas/domain/models/stroke_geometry.dart';
 import '../../document/data/page_image_store.dart';
 import '../../document/domain/page_background.dart';
 import '../../shelf/domain/models/notebook.dart';
+import 'notebook_bundle.dart';
 import 'pdf_service.dart';
 
 class PdfExportService {
@@ -43,7 +44,13 @@ class PdfExportService {
   }
 
   /// 將整本 Notebook 合成並匯出為「真向量、原字體無損」的 PDF
-  static Future<bool> exportNotebook(Notebook notebook) async {
+  ///
+  /// [editable] 為 true 時 (預設關閉；要可再編輯請用 .cftnote 筆記檔)，把整本筆記的原始資料嵌進 PDF 附件；
+  /// 之後用本 App 匯入這個 PDF，就能還原成可編輯的筆記本。
+  static Future<bool> exportNotebook(
+    Notebook notebook, {
+    bool editable = false,
+  }) async {
     final PdfDocument outputDoc = PdfDocument();
     final Map<String, PdfDocument> openedOriginalPdfs = {};
 
@@ -218,6 +225,17 @@ class PdfExportService {
             drawSeg(g, 0);
           }
         }
+      }
+
+      // 2.5 嵌入可還原的筆記資料 (筆跡 JSON + 原始 PDF + 圖片)
+      if (editable) {
+        final bundle = await NotebookBundle.fromNotebook(notebook);
+        outputDoc.attachments.add(PdfAttachment(
+          NotebookBundle.attachmentName,
+          bundle.encode(),
+          description: 'CFT Note editable data',
+          mimeType: NotebookBundle.mimeType,
+        ));
       }
 
       // 3. 儲存 PDF 資料流
