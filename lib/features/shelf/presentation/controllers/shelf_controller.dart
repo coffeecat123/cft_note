@@ -84,12 +84,36 @@ class ShelfController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 自然排序：數字依「數值」比較 (筆記 2 < 筆記 10)，其餘部分不分大小寫。
+  /// 數字用位數 + 字串比較，不轉成 int，所以再長的數字也不會溢位。
+  static int _naturalCompare(String a, String b) {
+    final ra = RegExp(r'\d+|\D+').allMatches(a.toLowerCase()).map((m) => m[0]!).toList();
+    final rb = RegExp(r'\d+|\D+').allMatches(b.toLowerCase()).map((m) => m[0]!).toList();
+    final n = ra.length < rb.length ? ra.length : rb.length;
+    for (int i = 0; i < n; i++) {
+      final x = ra[i], y = rb[i];
+      final xNum = x.codeUnitAt(0) >= 0x30 && x.codeUnitAt(0) <= 0x39;
+      final yNum = y.codeUnitAt(0) >= 0x30 && y.codeUnitAt(0) <= 0x39;
+      int c;
+      if (xNum && yNum) {
+        final xs = x.replaceFirst(RegExp(r'^0+(?=\d)'), '');
+        final ys = y.replaceFirst(RegExp(r'^0+(?=\d)'), '');
+        c = xs.length != ys.length ? xs.length.compareTo(ys.length) : xs.compareTo(ys);
+        if (c == 0) c = x.length.compareTo(y.length); // 1 與 01：位數少的在前，結果穩定
+      } else {
+        c = x.compareTo(y);
+      }
+      if (c != 0) return c;
+    }
+    return ra.length.compareTo(rb.length);
+  }
+
   int _compare(String nameA, DateTime timeA, String idA, String nameB,
       DateTime timeB, String idB) {
     int c = sortKey == ShelfSortKey.name
-        ? nameA.toLowerCase().compareTo(nameB.toLowerCase())
+        ? _naturalCompare(nameA, nameB)
         : timeA.compareTo(timeB);
-    if (c == 0) c = nameA.toLowerCase().compareTo(nameB.toLowerCase());
+    if (c == 0) c = _naturalCompare(nameA, nameB);
     if (c == 0) c = idA.compareTo(idB);
     return sortAscending ? c : -c;
   }
