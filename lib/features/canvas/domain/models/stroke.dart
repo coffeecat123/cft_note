@@ -191,7 +191,6 @@ class Stroke {
   static double _r3(double v) => (v * 1000).roundToDouble() / 1000;
 
   /// 精簡格式：'pts' = [x0, y0, p0, x1, y1, p1, ...] 扁平陣列
-  /// (舊格式 'points' = [{x, y, p}, ...] 讀取時仍然支援)
   List<double> _flatPoints() {
     final out = <double>[];
     for (final p in points) {
@@ -216,27 +215,15 @@ class Stroke {
   };
 
   factory Stroke.fromJson(Map<String, dynamic> json) {
-    final List<PointVector> pointsList;
-    final flat = json['pts'];
-    if (flat is List) {
-      pointsList = [
-        for (int i = 0; i + 2 < flat.length; i += 3)
-          PointVector(
-            (flat[i] as num).toDouble(),
-            (flat[i + 1] as num).toDouble(),
-            (flat[i + 2] as num).toDouble(),
-          ),
-      ];
-    } else {
-      // 舊格式
-      pointsList = (json['points'] as List)
-          .map((p) => PointVector(
-                (p['x'] as num).toDouble(),
-                (p['y'] as num).toDouble(),
-                (p['p'] as num?)?.toDouble() ?? 0.5,
-              ))
-          .toList();
-    }
+    final flat = json['pts'] as List;
+    final pointsList = <PointVector>[
+      for (int i = 0; i + 2 < flat.length; i += 3)
+        PointVector(
+          (flat[i] as num).toDouble(),
+          (flat[i + 1] as num).toDouble(),
+          (flat[i + 2] as num).toDouble(),
+        ),
+    ];
 
     return Stroke(
       points: pointsList,

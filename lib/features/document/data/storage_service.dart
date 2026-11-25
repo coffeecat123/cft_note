@@ -8,7 +8,7 @@
 //  5. 單本損壞不影響其他：壞掉的筆記本另存 .skipped-<時間> 供人工救援
 //  6. 不再靜默吞錯：失敗會記錄並累積警告供 UI 顯示
 //  7. 筆記本「一本一個檔案」(notebooks/<id>.json) + 索引檔 (cft_notebook_index.json，記錄順序)：
-//     存檔只重新編碼、重寫有改動的那幾本；舊版單一大檔 cft_notebooks.json 首次啟動時自動拆分
+//     存檔只重新編碼、重寫有改動的那幾本；不相容舊版單一大檔 cft_notebooks.json，舊檔不再讀取
 import 'dart:convert';
 import 'dart:io';
 
@@ -21,7 +21,6 @@ import '../../shelf/domain/models/notebook.dart';
 
 class StorageService {
   static const String _foldersFileName = 'cft_folders.json';
-  static const String _fileName = 'cft_notebooks.json'; // 舊版 (單一大檔)，僅用於遷移
   static const String _indexFileName = 'cft_notebook_index.json';
   static const String _notebookDir = 'notebooks';
   static const String _sessionFileName = 'cft_session.json'; // 記錄開啟的 Tab
@@ -258,10 +257,7 @@ class StorageService {
       _indexFileName,
       (d) => d is Map && d['order'] is List,
     );
-    if (index == null) {
-      // 沒有索引：可能是舊版存檔 (需要遷移)、全新安裝，或索引損毀 (從資料夾救回)
-      return _loadWithoutIndex();
-    }
+    if (index == null) return null; // 全新安裝 (或索引損毀且無備份：_readJson 已發出警告)
 
     final order = (index as Map)['order'] as List;
     final result = <Notebook>[];
@@ -286,84 +282,6 @@ class StorageService {
       _warn(S.current.notebooksSkippedNoDump(missing, 'missing file'));
     }
     return result;
-  }
-
-  static Future<List<Notebook>?> _loadWithoutIndex() async {
-    // 1) 舊版單一大檔 → 遷移成新格式
-    final legacy = await _loadLegacyNotebooks();
-    if (legacy != null) {
-      await _migrateLegacy(legacy);
-      return legacy;
-    }
-    // 2) 索引遺失但筆記本檔案還在 → 全部救回來 (依修改時間新到舊)
-    final recovered = await _recoverFromDirectory();
-    if (recovered.isNotEmpty) {
-      _warn(S.current.restoredFromBackup);
-      return recovered;
-    }
-    return null; // 全新安裝
-  }
-
-  /// 舊版格式讀取 (沿用原本的損毀偵測 / 備份還原 / 單本略過邏輯)
-  static Future<List<Notebook>?> _loadLegacyNotebooks() async {
-    final decoded = await _readJson(_fileName, (d) => d is List);
-    if (decoded == null) return null;
-
-    final result = <Notebook>[];
-    final skipped = <Object?>[];
-    for (final j in decoded as List) {
-      try {
-        result.add(Notebook.fromJson(j as Map<String, dynamic>));
-      } catch (e) {
-        debugPrint('[Storage] 略過損壞的筆記本：$e');
-        skipped.add(j);
-      }
-    }
-    if (skipped.isNotEmpty) await _dumpSkipped(_fileName, skipped);
-    return result;
-  }
-
-  /// 把舊版資料拆成一本一檔。索引最後才寫；中途失敗下次啟動會重新遷移 (舊檔還在)。
-  /// 成功後舊檔改名保留 (cft_notebooks.json.v1)，不刪除。
-  static Future<void> _migrateLegacy(List<Notebook> notebooks) async {
-    try {
-      final failed = await saveNotebooksIncremental(
-        all: notebooks,
-        changed: notebooks,
-      );
-      if (failed.isNotEmpty) return; // 有編碼失敗的 → 不動舊檔，下次再試
-      final old = await _getLocalFile(_fileName);
-      if (await old.exists()) {
-        await old.rename('${old.path}.v1');
-      }
-      // 舊版 .bak 也一併改名，否則日後索引損毀時會被誤當成「備份」讀回過期資料
-      final oldBak = File('${old.path}.bak');
-      if (await oldBak.exists()) {
-        await oldBak.rename('${old.path}.v1.bak');
-      }
-    } catch (e) {
-      debugPrint('[Storage] 遷移舊版存檔失敗 (舊檔保留，下次啟動重試)：$e');
-    }
-  }
-
-  static Future<List<Notebook>> _recoverFromDirectory() async {
-    final base = await _getLocalFile(_notebookDir);
-    final dir = Directory(base.path);
-    if (!await dir.exists()) return [];
-    final found = <Notebook>[];
-    await for (final e in dir.list()) {
-      if (e is! File || !e.path.endsWith('.json')) continue;
-      try {
-        final d = jsonDecode(await e.readAsString());
-        if (d is Map) {
-          found.add(Notebook.fromJson(Map<String, dynamic>.from(d)));
-        }
-      } catch (err) {
-        debugPrint('[Storage] 救援時略過 ${e.path}：$err');
-      }
-    }
-    found.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    return found;
   }
 
   // ------------------------------------------------------------
