@@ -70,6 +70,7 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
     if (!_controller.allTabsClosed) {
       shelf.openTabs.addAll(_controller.openNotebooks);
     }
+    shelf.markNotebooksDirty(_controller.takeTouchedNotebookIds());
     unawaited(shelf.saveToDisk()); // 只存檔、不通知書架重建
   }
 
@@ -111,7 +112,9 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
     } else {
       widget.shelfController.openTabs.addAll(_controller.openNotebooks);
     }
-    widget.shelfController.notifyNotebookUpdated(); // 立即存檔到硬碟！
+    // 延後到返回轉場結束後再存檔，避免返回書架時卡頓 (只重寫有改動的筆記本)
+    widget.shelfController.markNotebooksDirty(_controller.takeTouchedNotebookIds());
+    widget.shelfController.saveToDiskSoon();
     _controller.dispose();
     super.dispose();
   }

@@ -77,7 +77,8 @@ class _ShelfPageState extends State<ShelfPage> {
         builder: (ctx) => CanvasPage(shelfController: _controller),
       ),
     );
-    _controller.notifyNotebookUpdated();
+    // 存檔已由 CanvasPage 離開時排程；這裡只需要讓書架刷新縮圖 / 排序
+    if (mounted) _controller.refresh();
   }
 
   // ==========================================================

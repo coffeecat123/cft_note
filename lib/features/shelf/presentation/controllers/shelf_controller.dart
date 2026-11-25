@@ -1,4 +1,6 @@
 // lib/features/shelf/presentation/controllers/shelf_controller.dart
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../../../../app/settings/app_settings.dart';
 import '../../../../core/i18n/app_strings.dart';
@@ -149,6 +151,7 @@ class ShelfController extends ChangeNotifier {
           updatedAt: DateTime.now(),
         ),
       ];
+      _dirtyNotebookIds.add(notebooks.first.id);
       await _persist();
     }
 
@@ -185,9 +188,29 @@ class ShelfController extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ------------------------------------------
+  // 增量存檔：只重寫「有改動」的筆記本 (一本一個檔案)
+  // ------------------------------------------
+  final Set<String> _dirtyNotebookIds = {};
+  final Set<String> _removedNotebookIds = {};
+
+  /// 標記這些筆記本的內容 / 狀態有變，下次存檔時會重新寫入
+  void markNotebooksDirty(Iterable<String> ids) => _dirtyNotebookIds.addAll(ids);
+
   Future<void> _persist() async {
     if (_readOnly) return;
-    await StorageService.saveNotebooks(notebooks);
+    // 先取走待存清單 (同步)，存檔期間新增的標記留給下一輪
+    final dirtyIds = Set<String>.of(_dirtyNotebookIds);
+    final removed = Set<String>.of(_removedNotebookIds);
+    _dirtyNotebookIds.clear();
+    _removedNotebookIds.clear();
+    final changed = notebooks.where((n) => dirtyIds.contains(n.id)).toList();
+    final failed = await StorageService.saveNotebooksIncremental(
+      all: notebooks,
+      changed: changed,
+      removedIds: removed,
+    );
+    _dirtyNotebookIds.addAll(failed); // 編碼失敗的下次再試
     await StorageService.saveFolders(folders);
     await StorageService.saveSession(
       openTabIds: openTabs.map((n) => n.id).toList(),
@@ -198,6 +221,42 @@ class ShelfController extends ChangeNotifier {
 
   /// 只存檔、不通知 UI (畫布自動存檔用，避免書架無謂重建)
   Future<void> saveToDisk() => _persist();
+
+  /// 只存「開啟的分頁」(很小)。開啟筆記本時用，不必重新編碼全部筆記內容
+  Future<void> _persistSession() async {
+    if (_readOnly) return;
+    await StorageService.saveSession(
+      openTabIds: openTabs.map((n) => n.id).toList(),
+      activeTabIndex: activeTabIndex,
+    );
+    _collectStorageWarnings();
+  }
+
+  /// 通知 UI 重繪 (不存檔)
+  void refresh() => notifyListeners();
+
+  Timer? _deferredSaveTimer;
+
+  /// 延後存檔：離開畫布時用。jsonEncode 全部筆記很重，
+  /// 若在返回轉場結束的那一刻同步執行，畫面會卡住；等轉場跑完再存。
+  void saveToDiskSoon([Duration delay = const Duration(milliseconds: 500)]) {
+    _deferredSaveTimer?.cancel();
+    _deferredSaveTimer = Timer(delay, () {
+      _deferredSaveTimer = null;
+      unawaited(_persist());
+    });
+  }
+
+  @override
+  void dispose() {
+    // 還有排隊中的延後存檔就立刻補存，避免遺失
+    if (_deferredSaveTimer != null) {
+      _deferredSaveTimer!.cancel();
+      _deferredSaveTimer = null;
+      unawaited(_persist());
+    }
+    super.dispose();
+  }
 
   // ------------------------------------------
   // 資料夾操作
@@ -280,10 +339,14 @@ class ShelfController extends ChangeNotifier {
         notebooks.where((n) => removedFolderIds.contains(n.folderId)),
       );
       notebooks.removeWhere((n) => removedFolderIds.contains(n.folderId));
+      _removedNotebookIds.addAll(removedNotebooks.map((n) => n.id));
       openTabs.removeWhere((n) => removedNotebooks.any((r) => r.id == n.id));
     } else {
       for (final n in notebooks) {
-        if (n.folderId == id) n.folderId = parentId;
+        if (n.folderId == id) {
+          n.folderId = parentId;
+          _dirtyNotebookIds.add(n.id);
+        }
       }
       for (final f in folders) {
         if (f.parentFolderId == id) f.parentFolderId = parentId;
@@ -331,6 +394,7 @@ class ShelfController extends ChangeNotifier {
     final nb = notebooks.firstWhere((n) => n.id == id);
     _touchFolder(nb.folderId);
     nb.folderId = targetFolderId;
+    _dirtyNotebookIds.add(nb.id);
     _touchFolder(targetFolderId);
     await _persist();
     notifyListeners();
@@ -370,7 +434,8 @@ class ShelfController extends ChangeNotifier {
       openTabs.add(notebook);
       activeTabIndex = openTabs.length - 1;
     }
-    _persist();
+    // 只記錄分頁；筆記內容沒有變，不必重新編碼存檔 (原本這裡會讓點開筆記時卡一下)
+    unawaited(_persistSession());
     notifyListeners();
   }
 
@@ -390,6 +455,7 @@ class ShelfController extends ChangeNotifier {
       ],
     );
     notebooks.insert(0, newBook);
+    _dirtyNotebookIds.add(newBook.id);
     _touchFolder(currentFolderId);
     await _persist();
     notifyListeners();
@@ -421,6 +487,7 @@ class ShelfController extends ChangeNotifier {
       ],
     );
     notebooks.insert(0, newBook);
+    _dirtyNotebookIds.add(newBook.id);
     _touchFolder(currentFolderId);
     await _persist();
     notifyListeners();
@@ -432,6 +499,7 @@ class ShelfController extends ChangeNotifier {
     if (index != -1 && newTitle.trim().isNotEmpty) {
       notebooks[index].title = newTitle.trim();
       notebooks[index].updatedAt = DateTime.now();
+      _dirtyNotebookIds.add(notebooks[index].id);
       await _persist();
       notifyListeners();
     }
@@ -442,6 +510,7 @@ class ShelfController extends ChangeNotifier {
     final cloned =
         target.duplicate(title: '${target.title} ${S.current.copySuffix}');
     notebooks.insert(0, cloned);
+    _dirtyNotebookIds.add(cloned.id);
     await _persist();
     notifyListeners();
   }
@@ -449,6 +518,7 @@ class ShelfController extends ChangeNotifier {
   Future<void> deleteNotebook(String id) async {
     final removed = notebooks.where((nb) => nb.id == id).toList();
     notebooks.removeWhere((nb) => nb.id == id);
+    _removedNotebookIds.add(id);
     openTabs.removeWhere((nb) => nb.id == id);
     _clampActiveTab();
     await _persist();
@@ -457,6 +527,7 @@ class ShelfController extends ChangeNotifier {
   }
 
   Future<void> notifyNotebookUpdated() async {
+    markNotebooksDirty(openTabs.map((n) => n.id));
     await _persist();
     notifyListeners();
   }

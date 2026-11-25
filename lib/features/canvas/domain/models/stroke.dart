@@ -186,12 +186,27 @@ class Stroke {
   static double _finite(double? v, [double fallback = 0.0]) =>
       (v != null && v.isFinite) ? v : fallback;
 
+  /// 座標四捨五入到 0.01、壓力到 0.001 (肉眼看不出差異，檔案與編碼時間小很多)
+  static double _r2(double v) => (v * 100).roundToDouble() / 100;
+  static double _r3(double v) => (v * 1000).roundToDouble() / 1000;
+
+  /// 精簡格式：'pts' = [x0, y0, p0, x1, y1, p1, ...] 扁平陣列
+  /// (舊格式 'points' = [{x, y, p}, ...] 讀取時仍然支援)
+  List<double> _flatPoints() {
+    final out = <double>[];
+    for (final p in points) {
+      // NaN / Infinity 會讓 JSON 編碼失敗或寫出壞檔 → 過濾
+      if (!p.x.isFinite || !p.y.isFinite) continue;
+      out
+        ..add(_r2(p.x))
+        ..add(_r2(p.y))
+        ..add(_r3(_finite(p.pressure, 0.5)));
+    }
+    return out;
+  }
+
   Map<String, dynamic> toJson() => {
-    // NaN / Infinity 會讓 JSON 編碼失敗或寫出壞檔 → 過濾
-    'points': points
-        .where((p) => p.x.isFinite && p.y.isFinite)
-        .map((p) => {'x': p.x, 'y': p.y, 'p': _finite(p.pressure, 0.5)})
-        .toList(),
+    'pts': _flatPoints(),
     'color': color.toARGB32(),
     'size': settings.size,
     'thinning': settings.thinning,
@@ -201,13 +216,27 @@ class Stroke {
   };
 
   factory Stroke.fromJson(Map<String, dynamic> json) {
-    final pointsList = (json['points'] as List)
-        .map((p) => PointVector(
-              (p['x'] as num).toDouble(),
-              (p['y'] as num).toDouble(),
-              (p['p'] as num?)?.toDouble() ?? 0.5,
-            ))
-        .toList();
+    final List<PointVector> pointsList;
+    final flat = json['pts'];
+    if (flat is List) {
+      pointsList = [
+        for (int i = 0; i + 2 < flat.length; i += 3)
+          PointVector(
+            (flat[i] as num).toDouble(),
+            (flat[i + 1] as num).toDouble(),
+            (flat[i + 2] as num).toDouble(),
+          ),
+      ];
+    } else {
+      // 舊格式
+      pointsList = (json['points'] as List)
+          .map((p) => PointVector(
+                (p['x'] as num).toDouble(),
+                (p['y'] as num).toDouble(),
+                (p['p'] as num?)?.toDouble() ?? 0.5,
+              ))
+          .toList();
+    }
 
     return Stroke(
       points: pointsList,

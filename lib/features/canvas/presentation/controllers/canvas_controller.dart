@@ -77,6 +77,7 @@ class CanvasController extends ChangeNotifier {
 
   void _markDirty() {
     currentNotebook.updatedAt = DateTime.now();
+    touchedNotebookIds.add(currentNotebook.id);
     onContentChanged?.call();
   }
 
@@ -739,6 +740,7 @@ class CanvasController extends ChangeNotifier {
 
     if (pages.isEmpty) {
       pages.add(NotePage(id: 'page_1'));
+      touchedNotebookIds.add(currentNotebook.id);
     }
 
     // ★ 還原上次的畫筆 / 顏色 / 頁面顯示方式 (要在還原視野矩陣之前，連續模式的頁面位置才正確)
@@ -800,6 +802,7 @@ class CanvasController extends ChangeNotifier {
 
     if (pages.isEmpty) {
       pages.add(NotePage(id: 'page_1'));
+      touchedNotebookIds.add(currentNotebook.id);
     }
 
     // 先校正頁碼：resetZoom 會用 currentPage，舊筆記本的頁碼套在新筆記本上可能越界
@@ -866,6 +869,7 @@ class CanvasController extends ChangeNotifier {
     // ★★★ 防護：確保當前筆記本至少有 1 頁，絕不為空 (絕對不能呼叫 pages.clear()！) ★★★
     if (currentNotebook.pages.isEmpty) {
       currentNotebook.pages.add(NotePage(id: 'page_1'));
+      touchedNotebookIds.add(currentNotebook.id);
     }
 
     // 4. 安全載入當前筆記本的閱讀頁碼
@@ -878,8 +882,19 @@ class CanvasController extends ChangeNotifier {
   }
 
   // 頁碼變動時即時更新紀錄
+  /// 這次畫布期間內容 / 視野有變動的筆記本 id (離開或自動存檔時交給書架做增量存檔)
+  final Set<String> touchedNotebookIds = {};
+
+  /// 取走並清空 touched 清單
+  Set<String> takeTouchedNotebookIds() {
+    final out = Set<String>.of(touchedNotebookIds);
+    touchedNotebookIds.clear();
+    return out;
+  }
+
   void _saveCurrentPageState() {
     if (pages.isNotEmpty && currentPageIndex < pages.length) {
+      touchedNotebookIds.add(currentNotebook.id);
       currentPage.strokes = List.from(_historyStrokes);
       currentPage.undoStack = List.from(_undoStack);
       currentPage.redoStack = List.from(_redoStack);
@@ -1181,6 +1196,7 @@ class CanvasController extends ChangeNotifier {
   void _loadPageState(int targetIndex) async {
     if (pages.isEmpty) {
       pages.add(NotePage(id: 'page_1'));
+      touchedNotebookIds.add(currentNotebook.id);
     }
     currentPageIndex = targetIndex.clamp(0, pages.length - 1);
     final targetPage = pages[currentPageIndex];
@@ -2595,38 +2611,55 @@ class CanvasController extends ChangeNotifier {
   Offset? _pendingPinchFling; // 雙指其中一指離開時就算好的平移速度
   int _pendingPinchFlingAt = 0;
 
-  // 雙指意圖判斷：把兩指的移動拆成「一起動 (平移)」和「沿兩指連線相向 / 相背 (縮放)」，
-  // 各自做衰減累計，只看最近一小段時間，所以不會被一開始的動作綁住。
+  // 雙指意圖判斷 (逐事件、直接看兩指這一步的移動方向)：
+  //   兩指同向移動 (中點位移 pan)       → 平移
+  //   兩指沿連線相向 / 相背 (zoom 分量) → 縮放
+  // 不做死區、不累計歷史；第一個有效動作就決定模式。判錯一兩個事件也無妨：
+  // 平移被當縮放時倍率 ≈ 1，縮放被當平移時中點位移 ≈ 0，畫面都不會跳。
+  // 只有「連續 2 個事件都指向另一個模式」才切換，避免兩指抖動時來回跳。
   Offset? _intentPrev0, _intentPrev1;
-  Offset _intentAcc0 = Offset.zero, _intentAcc1 = Offset.zero;
-  static const double _intentDecay = 0.9; // 每個 move 事件衰減，約看最近 10 個事件
-  static const double _zoomOverPanRatio = 0.6; // 縮放分量要大於平移分量的這個倍數才算想縮放
+  int _tfMode = 0; // 0 = 未決定, 1 = 平移, 2 = 縮放
+  int _tfPending = 0; // 連續指向另一個模式的事件數
+  static const double _zoomOverPanRatio = 0.6; // 縮放分量要大於平移分量的這個倍數才算縮放
+  static const double _intentMinMove = 0.6; // 這一步總位移低於此值 (px) 視為沒動，沿用原模式
 
   void _resetPinchIntent() {
     _intentPrev0 = null;
     _intentPrev1 = null;
-    _intentAcc0 = Offset.zero;
-    _intentAcc1 = Offset.zero;
+    _tfMode = 0;
+    _tfPending = 0;
   }
 
-  /// 更新並回傳「最近是不是縮放分量夠大」。平移時兩指間距容易小幅漂移，
-  /// 這個判斷用來避免把平移誤認成縮放。
-  bool _updatePinchIntent(Offset p0, Offset p1) {
+  /// 回傳這個 move 事件該用的模式 (1 = 平移, 2 = 縮放)。
+  int _classifyTwoFinger(Offset p0, Offset p1) {
     final a = _intentPrev0, b = _intentPrev1;
-    if (a != null && b != null) {
-      _intentAcc0 = _intentAcc0 * _intentDecay + (p0 - a);
-      _intentAcc1 = _intentAcc1 * _intentDecay + (p1 - b);
-    }
     _intentPrev0 = p0;
     _intentPrev1 = p1;
+    if (a == null || b == null) return _tfMode == 0 ? 1 : _tfMode;
     final axis = p1 - p0;
     final len = axis.distance;
-    if (len < 1e-6) return false;
+    if (len < 1e-6) return _tfMode == 0 ? 1 : _tfMode;
+
+    final v0 = p0 - a, v1 = p1 - b;
+    final panLen = ((v0 + v1) / 2).distance; // 同向分量
+    final rel = (v1 - v0) / 2; // 相對分量
     final u = axis / len;
-    final pan = ((_intentAcc0 + _intentAcc1) / 2).distance;
-    final zoomVec = (_intentAcc1 - _intentAcc0) / 2;
-    final zoom = (zoomVec.dx * u.dx + zoomVec.dy * u.dy).abs();
-    return zoom > pan * _zoomOverPanRatio;
+    final zoomLen = (rel.dx * u.dx + rel.dy * u.dy).abs(); // 只取沿連線的部分
+    if (panLen + zoomLen < _intentMinMove) {
+      return _tfMode == 0 ? 1 : _tfMode;
+    }
+
+    final want = zoomLen > panLen * _zoomOverPanRatio ? 2 : 1;
+    if (_tfMode == 0) {
+      _tfMode = want; // 第一個有效動作立刻決定
+      _tfPending = 0;
+    } else if (want == _tfMode) {
+      _tfPending = 0;
+    } else if (++_tfPending >= 2) {
+      _tfMode = want;
+      _tfPending = 0;
+    }
+    return _tfMode;
   }
 
   bool _flinging = false;
@@ -3228,15 +3261,9 @@ class CanvasController extends ChangeNotifier {
           }
         }
       }
-      // 三指不縮放也不平移；另外兩指剛落下的前 _threeFingerTapMaxGapMs 毫秒
-      // 還可能有第三指跟上，先不動畫面 (只更新基準，避免第三指落下時畫面已被拉動)
-      final firstDown = _firstFingerDownTime;
-      final bool inThreeFingerWindow =
-          _pointerPositions.length == 2 &&
-          firstDown != null &&
-          DateTime.now().difference(firstDown).inMilliseconds <
-              _threeFingerTapMaxGapMs;
-      if (_threeFingerSession || inThreeFingerWindow) {
+      // 三指以上不縮放也不平移。(以前這裡還會在第一指落下後的前 100ms 凍結畫面，
+      // 等第三指；但第三指落下時 onPointerDown 已會還原 _matrixBeforeGesture，不需要凍結)
+      if (_threeFingerSession) {
         _previousDistance = currentDistance;
         _previousMidpoint = currentMidpoint;
         return;
@@ -3245,23 +3272,20 @@ class CanvasController extends ChangeNotifier {
         final double rawScaleFactor = currentDistance / _previousDistance;
         final Offset rawTranslation = currentMidpoint - _previousMidpoint;
 
-        // 雙指「平移優先」：兩指間距要明顯變化 (至少 16px 且超過起始間距的 12%)
-        // 才算要縮放，這之後才加入縮放 (不鎖軸、放手也不慣性滑動)；
-        // 在那之前只平移，間距的小幅變化一律忽略。
-        // 同時要「最近的動作以相向 / 相背為主」(不是兩指一起滑)，平移時間距的漂移不算
-        final bool zoomIntent = _updatePinchIntent(points[0], points[1]);
-        if (!_pinchZoomed &&
-            zoomIntent &&
-            (currentDistance - _initialTwoFingerDistance).abs() >
-                max(16.0, _initialTwoFingerDistance * 0.12)) {
-          _pinchZoomed = true;
+        // 逐事件判斷：兩指同向 → 平移 (鎖軸 + 記錄慣性速度)；相向 / 相背 → 縮放
+        final bool zooming = _classifyTwoFinger(points[0], points[1]) == 2;
+        if (zooming &&
+            !_pinchZoomed &&
+            (currentDistance - _initialTwoFingerDistance).abs() > 6.0) {
+          _pinchZoomed = true; // 真的縮放過 → 放手不做慣性滑動
           _panSamples.clear();
         }
-        // 純平移：接近水平 / 鉛直就只動單軸，並記錄速度供放手後慣性滑動
         Offset deltaTranslation = rawTranslation;
-        if (!_pinchZoomed) {
-          deltaTranslation = _applyAxisLock(rawTranslation);
-          _recordPanSample(deltaTranslation);
+        if (!zooming) {
+          if (!_pinchZoomed) {
+            deltaTranslation = _applyAxisLock(rawTranslation);
+            _recordPanSample(deltaTranslation);
+          }
         }
 
         // 1. 計算目前的實際 2D 縮放倍率
@@ -3272,7 +3296,7 @@ class CanvasController extends ChangeNotifier {
 
         // 2. ★ 核心限制運算：預測下一刻的縮放倍率，並鉗制在 [minScale, maxScale]
         // 還沒確定要縮放前倍率固定為 1 (純平移)
-        double effectiveScaleFactor = _pinchZoomed ? rawScaleFactor : 1.0;
+        double effectiveScaleFactor = zooming ? rawScaleFactor : 1.0;
         final double projectedScale = currentScale * effectiveScaleFactor;
 
         if (projectedScale < minScale) {
