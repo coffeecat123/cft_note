@@ -4,7 +4,7 @@
 //  - 通用顏色 (背景、文字、分隔線…) 一律用 Theme.of(context).colorScheme
 //  - 這個 App 特有的顏色 (標籤列、工作桌、資料夾卡片…) 放在 [AppColors]，
 //    用 `context.appColors` 取得，淺 / 深各一組。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 @immutable
 class AppColors extends ThemeExtension<AppColors> {

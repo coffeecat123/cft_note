@@ -6,7 +6,7 @@
 //  - 之後要加新的全域設定，只要在這裡加欄位 + toJson / fromJson 即可
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n/app_strings.dart';
 import '../../features/document/data/storage_service.dart';

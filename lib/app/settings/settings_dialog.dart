@@ -3,7 +3,7 @@
 // 全域設定視窗 (書架頁右上角的齒輪)。
 // 目前有：主題 (跟隨系統 / 淺色 / 深色)、語言 (跟隨系統 / 繁體中文 / English)、App 資訊按鈕。
 // 之後要加新設定：在 AppSettings 加欄位，然後在 [_SettingsBody] 多放一個 _Section 即可。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n/app_strings.dart';
 import '../theme/app_theme.dart';

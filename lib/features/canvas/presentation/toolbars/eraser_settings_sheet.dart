@@ -1,7 +1,7 @@
 // lib/features/canvas/presentation/toolbars/eraser_settings_sheet.dart
 //
 // 橡皮擦大小：滑桿即時調整，上方圓圈預覽 = 畫布上實際看到的大小 (螢幕像素)。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/theme/app_theme.dart';
 import '../../../../core/i18n/app_strings.dart';

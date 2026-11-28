@@ -1,7 +1,7 @@
 // lib/features/canvas/presentation/widgets/canvas_painters.dart
 import 'dart:math';
 import 'package:cft_note/features/canvas/domain/models/tools.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../../../core/algorithms/rot_frame.dart';
 import '../../../document/domain/page_background.dart';
 import '../../domain/models/stroke.dart';

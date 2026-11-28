@@ -5,7 +5,7 @@
 // - PDF 頁：優先用頁面已有的底圖；沒有就按需渲染一張小圖 (本元件自己持有、自己釋放)
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../document/domain/note_page.dart';
 import '../../../document/domain/page_background.dart';

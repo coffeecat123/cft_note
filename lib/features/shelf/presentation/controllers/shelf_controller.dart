@@ -1,7 +1,7 @@
 // lib/features/shelf/presentation/controllers/shelf_controller.dart
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../../../app/settings/app_settings.dart';
 import '../../../../core/i18n/app_strings.dart';
 import '../../../canvas/domain/models/canvas_prefs.dart';

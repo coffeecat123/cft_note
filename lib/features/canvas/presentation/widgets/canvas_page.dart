@@ -4,7 +4,7 @@ import 'dart:ui';
 
 import 'package:cft_note/features/document/data/storage_service.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/theme/app_theme.dart';
 import '../../../../core/i18n/app_strings.dart';
@@ -847,6 +847,46 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
     if (source != null && mounted) await _pickAndInsertImage(source);
   }
 
+  /// 匯入圖片成為新頁面 (圖片當背景)：先選來源 (相簿 / 檔案)
+  Future<void> _pickImageAsNewPage(bool before) async {
+    final s = S.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final source = await showModalBottomSheet<ImagePickSource>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: Text(s.sysGallery),
+              onTap: () => Navigator.pop(ctx, ImagePickSource.gallery),
+            ),
+            ListTile(
+              leading: const Icon(Icons.folder_open_outlined),
+              title: Text(s.sysFiles),
+              onTap: () => Navigator.pop(ctx, ImagePickSource.files),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (source == null || !mounted) return;
+    try {
+      final bytes = await ImagePickService.pick(source);
+      if (bytes == null || !mounted) return;
+      final ok = await _controller.insertImagePage(bytes, before: before);
+      if (!ok && mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(s.imageLoadFailed)));
+      }
+    } catch (e) {
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(s.imagePickFailed(e))));
+      }
+    }
+  }
+
   /// 挑圖 → 放進目前頁面並選取 (之後可直接平移 / 縮放 / 刪除)
   Future<void> _pickAndInsertImage(ImagePickSource source) async {
     final messenger = ScaffoldMessenger.of(context);
@@ -1479,6 +1519,8 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
               if (pages != null && pages.isNotEmpty) {
                 await _controller.insertPdfPages(pages, before: before);
               }
+            } else if (value == 'image') {
+              await _pickImageAsNewPage(before);
             } else if (value == 'paste_pages') {
               _controller.pastePages(before: before);
             }
@@ -1502,6 +1544,10 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
               PopupMenuItem(
                 value: 'pdf',
                 child: Text(s.insertPdf, style: style),
+              ),
+              PopupMenuItem(
+                value: 'image',
+                child: Text(s.insertImagePage, style: style),
               ),
               // 貼上「所有頁面」裡複製的頁面 (剪貼簿是空的就反灰)
               PopupMenuItem(

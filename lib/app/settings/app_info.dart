@@ -2,7 +2,7 @@
 //
 // 「App 資訊」視窗 (設定視窗裡語言選項下方的按鈕會開啟它)：版本 + GitHub 連結。
 // 版本號由 package_info_plus 在執行時讀取 (來源是 pubspec.yaml 的 `version: x.y.z+n`)。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 

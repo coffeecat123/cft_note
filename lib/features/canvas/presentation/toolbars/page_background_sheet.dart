@@ -4,7 +4,7 @@
 //  - 套用範圍：只改目前頁，或一次改此筆記本的所有空白頁
 //  - 新增空白頁的樣式：沿用「上次修改的」，或跟目前頁面一樣
 // 每個選項一點就即時套用 (沒有「確定」按鈕)。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/theme/app_theme.dart';
 import '../../../../core/i18n/app_strings.dart';

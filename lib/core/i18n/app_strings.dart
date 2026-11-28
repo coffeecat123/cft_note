@@ -4,7 +4,7 @@
 //  - 每個字串在同一處同時寫 繁體中文 / English，新增或修改時不會漏掉其中一邊。
 //  - Widget 內用 `S.of(context)`：語言切換時會自動重建。
 //  - 沒有 context 的地方 (controller / service) 用 `S.current`。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../app/settings/app_settings.dart';
 
@@ -229,6 +229,8 @@ class S {
   String get insertPosBefore => _t('此頁前', 'Before');
   String get insertPosAfter => _t('此頁後', 'After');
   String get insertBlank => _t('插入空白頁', 'Insert blank page');
+  String get insertImagePage =>
+      _t('匯入圖片 (當作背景)...', 'Import image (as background)...');
   String get insertPdf => _t('插入 PDF...', 'Insert PDF...');
   String allPagesTitle(int n) =>
       _t('所有頁面 (共 $n 頁)', 'All pages ($n)');

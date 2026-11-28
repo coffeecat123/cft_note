@@ -1,7 +1,7 @@
 // lib/features/canvas/presentation/widgets/lasso_context_menu.dart
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/i18n/app_strings.dart';
 import '../../domain/models/tools.dart';

@@ -1,5 +1,5 @@
 // lib/features/shelf/presentation/widgets/notebook_card.dart
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../../../app/theme/app_theme.dart';
 import '../../../../core/i18n/app_strings.dart';
 import '../../domain/models/notebook.dart';

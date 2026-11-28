@@ -1,5 +1,5 @@
 // lib/features/canvas/domain/models/canvas_prefs.dart
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../document/domain/page_background.dart';
 import 'brush_settings.dart';

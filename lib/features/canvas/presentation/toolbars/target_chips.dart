@@ -1,7 +1,7 @@
 // lib/features/canvas/presentation/toolbars/target_chips.dart
 //
 // 橡皮擦 / 套索設定面板共用：可多選的「對象」晶片。至少要保留一項 (最後一項不能取消)。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/i18n/app_strings.dart';
 

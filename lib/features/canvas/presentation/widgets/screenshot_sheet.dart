@@ -1,7 +1,7 @@
 // lib/features/canvas/presentation/widgets/screenshot_sheet.dart
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/theme/app_theme.dart';
 import '../../../../core/i18n/app_strings.dart';

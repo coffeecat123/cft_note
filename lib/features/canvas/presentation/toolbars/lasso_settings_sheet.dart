@@ -1,7 +1,7 @@
 // lib/features/canvas/presentation/toolbars/lasso_settings_sheet.dart
 //
 // 套索設定：選擇圈選對象 (一般筆 / 螢光筆 / 圖片)。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../../app/theme/app_theme.dart';
 import '../../../../core/i18n/app_strings.dart';

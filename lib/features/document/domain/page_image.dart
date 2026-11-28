@@ -19,6 +19,9 @@ class PageImage {
   /// 繞 [rect] 中心的旋轉 (弧度，順時針為正)
   double rotation;
 
+  /// 鎖定 = 頁面背景圖：不能被點選 / 套索圈到 / 清除頁面刪掉 (匯入圖片成新頁面時使用)
+  final bool locked;
+
   // ---- 以下只存在記憶體 ----
   ui.Image? image;
   bool loading = false;
@@ -29,6 +32,7 @@ class PageImage {
     required this.fileName,
     required this.rect,
     this.rotation = 0.0,
+    this.locked = false,
     this.image,
   });
 
@@ -43,6 +47,7 @@ class PageImage {
     fileName: fileName,
     rect: rect,
     rotation: rotation,
+    locked: locked,
   );
 
   Map<String, dynamic> toJson() => {
@@ -53,6 +58,7 @@ class PageImage {
     'w': rect.width,
     'h': rect.height,
     if (rotation != 0) 'r': rotation,
+    if (locked) 'lock': true,
   };
 
   factory PageImage.fromJson(Map<String, dynamic> json) {
@@ -62,6 +68,7 @@ class PageImage {
       fileName: json['file'] as String,
       rect: ui.Rect.fromLTWH(n('x'), n('y'), n('w'), n('h')),
       rotation: (json['r'] as num?)?.toDouble() ?? 0.0,
+      locked: json['lock'] as bool? ?? false,
     );
   }
 }

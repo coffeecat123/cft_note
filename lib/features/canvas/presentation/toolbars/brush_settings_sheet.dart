@@ -1,5 +1,5 @@
 // lib/features/canvas/presentation/toolbars/brush_settings_sheet.dart
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:perfect_freehand/perfect_freehand.dart';
 
 import '../../../../app/theme/app_theme.dart';

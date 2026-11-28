@@ -7,7 +7,7 @@ import 'dart:typed_data';
 import 'package:cft_note/features/pdf_import_export/services/pdf_service.dart';
 import 'package:cft_note/features/shelf/domain/models/notebook.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:perfect_freehand/perfect_freehand.dart';
 
@@ -1467,6 +1467,54 @@ class CanvasController extends ChangeNotifier {
     if (isContinuous) _placeCurrent();
   }
 
+  /// 匯入圖片成為新頁面：頁寬 595，頁高依圖片比例，圖片鎖定當作背景鋪滿整頁。
+  /// 圖片無法解碼時回傳 false。
+  Future<bool> insertImagePage(Uint8List bytes, {bool before = false}) async {
+    final imported = await PageImageStore.importBytes(bytes);
+    if (imported == null) return false;
+    if (_disposed) {
+      imported.image.dispose();
+      return false;
+    }
+
+    syncCurrentToFocus();
+    _saveCurrentPageState();
+    final at = before ? currentPageIndex : currentPageIndex + 1;
+
+    const double pageW = 595.0;
+    final iw = imported.image.width.toDouble();
+    final ih = imported.image.height.toDouble();
+    final pageH = (pageW * ih / iw).clamp(300.0, 2400.0).toDouble();
+    // 等比縮放貼齊頁面 (一般剛好鋪滿；極端長寬比被限制高度時置中、保持比例)
+    final s = min(pageW / iw, pageH / ih);
+    final rect = Rect.fromCenter(
+      center: Offset(pageW / 2, pageH / 2),
+      width: iw * s,
+      height: ih * s,
+    );
+
+    final newPage = NotePage(
+      id: 'img_page_${DateTime.now().millisecondsSinceEpoch}',
+      width: pageW,
+      height: pageH,
+      background: _backgroundForNewPage(),
+      images: [
+        PageImage(
+          id: PageImageStore.newId(),
+          fileName: imported.fileName,
+          rect: rect,
+          locked: true,
+          image: imported.image,
+        ),
+      ],
+    );
+    pages.insert(at, newPage);
+    _markDirty();
+    _loadPageState(at);
+    if (isContinuous) _placeCurrent();
+    return true;
+  }
+
   Future<void> insertPdfPages(
     List<PdfPageData> pdfPages, {
     bool before = false,
@@ -1852,6 +1900,7 @@ class CanvasController extends ChangeNotifier {
     // 否則找最上面那張被點到的圖片 → 先當候選；放開 / 拖動才真正選取
     final list = currentPage.images;
     for (int i = list.length - 1; i >= 0; i--) {
+      if (list[i].locked) continue; // 背景圖不可點選
       if (list[i].frame.contains(p)) {
         _imageCandidate = list[i];
         _imageOp = _ImageOp.move;
@@ -2861,9 +2910,10 @@ class CanvasController extends ChangeNotifier {
 
     final list = currentPage.images;
     for (int i = list.length - 1; i >= 0; i--) {
+      if (list[i].locked) continue; // 背景圖保留
       cmds.add(RemoveImageCommand(list, list[i], i));
+      list.removeAt(i);
     }
-    list.clear();
 
     if (cmds.isEmpty) {
       _showHudMessage(S.current.pageAlreadyEmpty, icon: Icons.info_outline);
@@ -3897,6 +3947,7 @@ class CanvasController extends ChangeNotifier {
     if (lassoTargetImage && _selectedLassoPolygon.length >= 3) {
       final lassoPath = Path()..addPolygon(_selectedLassoPolygon, true);
       for (final img in currentPage.images) {
+        if (img.locked) continue; // 背景圖不被套索圈到
         if (!img.bounds.overlaps(polyBounds)) continue; // 外框不相交就不必精算
         final overlap = Path.combine(
           PathOperation.intersect,
