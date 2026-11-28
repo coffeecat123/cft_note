@@ -358,8 +358,11 @@ class StrokeGeometry {
         if (l1 < 1e-12 || l2 < 1e-12) {
           needCircle = true; // 退化線段：保守起見補圓
         } else {
-          final cosA = (v1x * v2x + v1y * v2y) / math.sqrt(l1 * l2);
-          needCircle = cosA < 0.99996; // 轉角大於約 0.5°
+          // 相鄰兩個連接塊在彎道外側會留下楔形縫，寬度 ≈ 半徑 × sin(轉角)。
+          // 以前用固定角度 (0.5°) 判斷，粗筆 / 大半徑時縫寬可達 0.1 頁面單位，
+          // 放大幾倍就看得到；改成看「縫寬」：超過 0.002 頁面單位就補圓。
+          final sinA = ((v1x * v2y - v1y * v2x) / math.sqrt(l1 * l2)).abs();
+          needCircle = a.r * sinA > 0.002;
         }
       }
       if (needCircle) {
@@ -374,7 +377,126 @@ class StrokeGeometry {
     return path;
   }
 
+  /// ★ 實驗開關：true = 緞帶多邊形 (buildRibbonPath)，false = 舊的「梯形 + 圓」(buildPath)。
+  /// 緞帶沒有彎道外側的楔形縫、子形狀少很多；有問題可改回 false 比較。
+  static const bool useRibbon = true;
+
+  /// 緞帶路徑：一個多邊形 (左緣往前、右緣往回) + 少量補圓。
+  /// 相鄰橫截面共用邊，所以不會有縫。圓只放在：
+  ///  - 頭尾 (圓頭)
+  ///  - 轉角大於 [_ribbonCircleTurn] 的點 (外側保持圓角，不變成尖角)
+  ///  - 緞帶內側可能自我交疊的點 (內側偏移量 ≥ 相鄰線段長) 或 miter 被限制的點
+  /// 圓與多邊形同繞向，nonZero 填色 = 聯集，補圓的地方不會抵銷出破洞。
+  static Path buildRibbonPath(List<StrokeSample> samples) {
+    final path = Path();
+    if (samples.isEmpty) return path;
+    final bool positive = _quadsPositive;
+
+    // 去掉重複點
+    final pts = <StrokeSample>[];
+    for (final p in samples) {
+      if (pts.isEmpty) {
+        pts.add(p);
+      } else {
+        final dx = p.x - pts.last.x, dy = p.y - pts.last.y;
+        if (dx * dx + dy * dy > 1e-12) pts.add(p);
+      }
+    }
+    void circle(StrokeSample a) =>
+        path.addOval(Rect.fromCircle(center: Offset(a.x, a.y), radius: a.r));
+
+    final n = pts.length;
+    if (n < 2) {
+      circle(pts.isEmpty ? samples.first : pts.first);
+      return path;
+    }
+
+    // 每段的單位法線與長度
+    final nxs = List<double>.filled(n - 1, 0);
+    final nys = List<double>.filled(n - 1, 0);
+    final lens = List<double>.filled(n - 1, 0);
+    for (int i = 0; i < n - 1; i++) {
+      final dx = pts[i + 1].x - pts[i].x, dy = pts[i + 1].y - pts[i].y;
+      final len = math.sqrt(dx * dx + dy * dy);
+      lens[i] = len;
+      nxs[i] = -dy / len;
+      nys[i] = dx / len;
+    }
+
+    final left = <Offset>[];
+    final right = <Offset>[];
+    circle(pts.first);
+    for (int i = 0; i < n; i++) {
+      final p = pts[i];
+      if (i == 0 || i == n - 1) {
+        final k = i == 0 ? 0 : n - 2;
+        left.add(Offset(p.x + nxs[k] * p.r, p.y + nys[k] * p.r));
+        right.add(Offset(p.x - nxs[k] * p.r, p.y - nys[k] * p.r));
+        if (i == n - 1) circle(p);
+        continue;
+      }
+
+      final n1x = nxs[i - 1], n1y = nys[i - 1];
+      final n2x = nxs[i], n2y = nys[i];
+      final ax = n1x + n2x, ay = n1y + n2y;
+      final l = math.sqrt(ax * ax + ay * ay);
+      double nx = n2x, ny = n2y, c = 0.0;
+      bool needCircle = false;
+      if (l < 1e-6) {
+        needCircle = true; // 幾乎折返
+      } else {
+        nx = ax / l;
+        ny = ay / l;
+        c = nx * n2x + ny * n2y; // cos(半轉角)
+        // 轉角夠大 → 外側用圓角
+        if (c < _ribbonCircleCosHalf) needCircle = true;
+        // 內側偏移 r·tan(半轉角) 超過相鄰線段一半 → 內側會自我交疊
+        final tanHalf = math.sqrt(math.max(0.0, 1 - c * c)) / math.max(c, 1e-6);
+        if (p.r * tanHalf > math.min(lens[i - 1], lens[i]) * 0.5) {
+          needCircle = true;
+        }
+      }
+
+      if (!needCircle) {
+        // 轉角很小：用 miter (尖角延伸 < 1.5% 半徑，看不出來)
+        final r = p.r / c;
+        left.add(Offset(p.x + nx * r, p.y + ny * r));
+        right.add(Offset(p.x - nx * r, p.y - ny * r));
+        continue;
+      }
+
+      // 有補圓的轉角：不用 miter (miter 的尖角會超出圓外，看起來就是「變尖」)。
+      //  外側：兩段各自的法線 (斜切)，中間的楔形由圓補成圓角
+      //  內側：直接收在中心點，不產生自我交疊 / 反繞向的小環 (否則會和圓抵銷成破洞)
+      final cross = n1x * n2y - n1y * n2x; // > 0：左側是轉彎的內側
+      final o1 = Offset(p.x + n1x * p.r, p.y + n1y * p.r);
+      final o2 = Offset(p.x + n2x * p.r, p.y + n2y * p.r);
+      final q1 = Offset(p.x - n1x * p.r, p.y - n1y * p.r);
+      final q2 = Offset(p.x - n2x * p.r, p.y - n2y * p.r);
+      final center = Offset(p.x, p.y);
+      if (cross > 0) {
+        left.add(center);
+        right..add(q1)..add(q2);
+      } else {
+        right.add(center);
+        left..add(o1)..add(o2);
+      }
+      circle(p);
+    }
+
+    // 多邊形 (左緣往前、右緣往回) 的繞向固定；與圓不同向就反轉
+    final poly = <Offset>[...left, ...right.reversed];
+    // 這個排列的 shoelace 面積恆為負 (與筆畫方向無關)
+    path.addPolygon(positive ? poly.reversed.toList() : poly, true);
+    return path;
+  }
+
+  /// 轉角超過約 20° (cos(10°) ≈ 0.985) 就補圓，保持圓角
+  static const double _ribbonCircleCosHalf = 0.985;
+
   /// 便利函式：點 → Path
-  static Path pathFor(List<PointVector> pts, BrushSettings s) =>
-      buildPath(sample(pts, s));
+  static Path pathFor(List<PointVector> pts, BrushSettings s) {
+    final samples = sample(pts, s);
+    return useRibbon ? buildRibbonPath(samples) : buildPath(samples);
+  }
 }
