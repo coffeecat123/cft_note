@@ -163,6 +163,14 @@ class PageImageManager {
     _detailTimer = Timer(_detailDelay, _detailTick);
   }
 
+  /// 手指還按著、畫面正在慢慢移動 / 縮放時呼叫：確保有一個渲染排程在跑
+  /// (不重設計時器，否則持續移動時永遠等不到渲染)。
+  /// 真正要不要渲染，由 isInteracting 依移動速度決定。
+  void pokeDetail() {
+    if (_disposed || _detailTimer != null || _busy) return;
+    _detailTimer = Timer(_detailDelay, _detailTick);
+  }
+
   static const Duration _detailDelay = Duration(milliseconds: 120);
   Timer? _detailTimer;
 

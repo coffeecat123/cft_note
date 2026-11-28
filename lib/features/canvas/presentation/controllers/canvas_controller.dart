@@ -89,11 +89,12 @@ class CanvasController extends ChangeNotifier {
     focus: _detailFocus,
     onChanged: notifyListeners,
     // 手指 / 筆還按著、或畫面還在滑動時，不要開始渲染高清圖塊
-    isInteracting: () =>
-        _viewMoving ||
-        _scrollInteracting ||
-        _flinging ||
-        _pointerPositions.isNotEmpty,
+    // (雙指 / 單指平移縮放時，只要移動得夠慢就算沒在互動：手還沒放開也能先補高清)
+    isInteracting: () {
+      if (_flinging || _scrollInteracting) return true;
+      if (_viewMoving) return !_viewSlow;
+      return _pointerPositions.isNotEmpty;
+    },
   );
 
   List<NotePage> get pages => currentNotebook.pages;
@@ -393,6 +394,42 @@ class CanvasController extends ChangeNotifier {
   final Map<NotePage, StrokeRaster> _rasters = {};
   Timer? _rasterReleaseTimer;
   bool _viewMoving = false; // 雙指真的在縮放 / 平移
+
+  // ---- 畫面移動速度 (手指還按著時，慢速 / 停住就先渲染高清圖塊) ----
+  // 速度 = 平移像素 + 縮放變化換算成像素，每 ≥60ms 取樣一次
+  static const double _slowViewSpeed = 160; // px/s 以下算「慢」
+  double _viewSpeed = 0;
+  int _viewSampleAt = 0;
+  double _vsX = 0, _vsY = 0, _vsScale = 1;
+
+  bool get _viewSlow {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return now - _viewSampleAt > 150 || _viewSpeed < _slowViewSpeed;
+  }
+
+  /// 每次手勢更新畫面後呼叫：更新速度，並確保高清渲染排程在跑
+  void _noteViewMotion() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final s = transformation.storage;
+    if (_viewSampleAt == 0 || now - _viewSampleAt > 400) {
+      _viewSampleAt = now;
+      _vsX = s[12];
+      _vsY = s[13];
+      _vsScale = s[0];
+      _viewSpeed = 0;
+    } else if (now - _viewSampleAt >= 60) {
+      final dt = (now - _viewSampleAt) / 1000.0;
+      final ref = viewportSize.isEmpty ? 1000.0 : viewportSize.shortestSide;
+      final move = (Offset(s[12] - _vsX, s[13] - _vsY)).distance;
+      final zoom = (s[0] / (_vsScale == 0 ? 1 : _vsScale) - 1).abs() * ref;
+      _viewSpeed = (move + zoom) / dt;
+      _viewSampleAt = now;
+      _vsX = s[12];
+      _vsY = s[13];
+      _vsScale = s[0];
+    }
+    images.pokeDetail();
+  }
   bool _scrollInteracting = false; // 滾輪捲動中 (停手 150ms 後結束)
 
   // 手剛放開 / 滑動剛停下的緩衝：多留一小段時間畫點陣，之後才切回向量。
@@ -2403,6 +2440,7 @@ class CanvasController extends ChangeNotifier {
     transformation =
         Matrix4.translationValues(delta.dx, delta.dy, 0.0) * transformation;
     _viewMoving = true;
+    _noteViewMotion();
     if (isContinuous) _syncVisiblePages();
     _showZoomIndicatorWhilePanning();
     viewSignal.fire();
@@ -3375,6 +3413,7 @@ class CanvasController extends ChangeNotifier {
 
         transformation = deltaMatrix * transformation;
         _viewMoving = true;
+        _noteViewMotion();
         if (isContinuous) _syncVisiblePages();
 
         // 顯示縮放膠囊
