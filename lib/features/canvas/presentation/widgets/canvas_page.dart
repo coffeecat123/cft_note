@@ -607,19 +607,27 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
                         endIndent: 12,
                         color: cs.outlineVariant,
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.undo, size: 20),
-                        tooltip: s.undo,
-                        onPressed: _controller.canUndo
-                            ? _controller.undo
-                            : null,
+                      // 連續模式捲動時只有 viewSignal 會觸發，
+                      // 復原 / 重做是否可用 (看到的那一頁有沒有歷史) 要自己監聽
+                      ListenableBuilder(
+                        listenable: _controller.viewSignal,
+                        builder: (context, _) => IconButton(
+                          icon: const Icon(Icons.undo, size: 20),
+                          tooltip: s.undo,
+                          onPressed: _controller.canUndo
+                              ? _controller.undo
+                              : null,
+                        ),
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.redo, size: 20),
-                        tooltip: s.redo,
-                        onPressed: _controller.canRedo
-                            ? _controller.redo
-                            : null,
+                      ListenableBuilder(
+                        listenable: _controller.viewSignal,
+                        builder: (context, _) => IconButton(
+                          icon: const Icon(Icons.redo, size: 20),
+                          tooltip: s.redo,
+                          onPressed: _controller.canRedo
+                              ? _controller.redo
+                              : null,
+                        ),
                       ),
                       _buildPageBackgroundButton(),
                       _buildBookmarkButton(),

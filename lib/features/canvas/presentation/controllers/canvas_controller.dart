@@ -723,8 +723,50 @@ class CanvasController extends ChangeNotifier {
   List<Offset> get selectedLassoPolygon => _selectedLassoPolygon;
   List<Stroke> get selectedStrokes => _selectedStrokes;
   List<PageImage> get selectedImages => _selectedImages;
-  bool get canUndo => _undoStack.isNotEmpty;
-  bool get canRedo => _redoStack.isNotEmpty;
+  /// Undo / Redo 作用的頁面：連續模式 = 畫面上看到的那一頁 (與左上角頁碼一致)；
+  /// 單頁模式 = 目前頁。手勢 (雙指 / 三指輕點) 則優先用「手指都在裡面」的那一頁。
+  int get undoTargetIndex => isContinuous && pages.isNotEmpty
+      ? focusPageIndex.clamp(0, pages.length - 1)
+      : currentPageIndex;
+
+  bool _canUndoAt(int i) => i == currentPageIndex
+      ? _undoStack.isNotEmpty
+      : pages[i].undoStack.isNotEmpty;
+
+  bool _canRedoAt(int i) => i == currentPageIndex
+      ? _redoStack.isNotEmpty
+      : pages[i].redoStack.isNotEmpty;
+
+  bool get canUndo => _canUndoAt(undoTargetIndex);
+  bool get canRedo => _canRedoAt(undoTargetIndex);
+
+  /// 連續模式：所有手指 (螢幕座標) 都落在同一頁裡面 → 回傳那一頁；否則 null
+  int? _pageContainingAll(List<Offset> screenPoints) {
+    if (!isContinuous || screenPoints.isEmpty || pages.isEmpty) return null;
+    final inverse = Matrix4.inverted(transformation);
+    final pts = [
+      for (final p in screenPoints) MatrixUtils.transformPoint(inverse, p),
+    ];
+    for (int i = 0; i < pages.length; i++) {
+      final r = pageSceneRect(i);
+      if (pts.every(r.contains)) return i;
+    }
+    return null;
+  }
+
+  /// 輕點手勢 (雙指 undo / 三指 redo) 要作用的頁面：
+  /// 單頁模式 = 目前頁；連續模式 = 手指都在裡面的那一頁。
+  /// 手指跨頁、或落在頁面外 → 回傳 null (這次輕點不算，什麼都不做)
+  int? _tapTargetPage(List<Offset> screenPoints) =>
+      isContinuous ? _pageContainingAll(screenPoints) : currentPageIndex;
+
+  /// 連續模式：把第 [i] 頁變成目前頁 (不動畫面位置)
+  void _activatePage(int i) {
+    if (!isContinuous || i == currentPageIndex) return;
+    if (i < 0 || i >= pages.length) return;
+    _saveCurrentPageState();
+    _loadPageState(i);
+  }
   // ==========================================
   // ★ 雙指輕點 Undo 手勢精準追蹤
   // ==========================================
@@ -3254,9 +3296,6 @@ class CanvasController extends ChangeNotifier {
       // HUD 尚未顯示、或正顯示文字訊息時才需要整頁重建；其餘只要重繪畫布
       final bool needsFullRebuild = !showZoomIndicator || hudMessage != null;
 
-      // ★★★ 解決問題 2：進入雙指縮放平移，立即清空文字訊息，強制切換回「縮放 %」顯示！★★★
-      hudMessage = null;
-
       final points = _pointerPositions.values.toList();
       final currentDistance = (points[0] - points[1]).distance;
       final currentMidpoint = (points[0] + points[1]) / 2;
@@ -3294,11 +3333,15 @@ class CanvasController extends ChangeNotifier {
       }
       // 三指以上不縮放也不平移。(以前這裡還會在第一指落下後的前 100ms 凍結畫面，
       // 等第三指；但第三指落下時 onPointerDown 已會還原 _matrixBeforeGesture，不需要凍結)
+      // (三指輕點 → 重做：剩下的兩指微動時也會走到這裡，此時不能清掉「已重做」膠囊)
       if (_threeFingerSession) {
         _previousDistance = currentDistance;
         _previousMidpoint = currentMidpoint;
         return;
       }
+
+      // ★★★ 解決問題 2：真的進入雙指縮放平移，才清空文字訊息，切換回「縮放 %」顯示！★★★
+      hudMessage = null;
       if (_previousDistance > 0 && currentDistance > 0) {
         final double rawScale = currentDistance / _previousDistance;
 
@@ -3395,11 +3438,18 @@ class CanvasController extends ChangeNotifier {
         }
 
         // ★ 解決問題 1：只有真正能 Undo 時才執行並顯示「已復原」，否則顯示「無可復原項目」
-        if (canUndo) {
-          undo();
-          _showHudMessage(S.current.undone);
-        } else {
-          _showHudMessage(S.current.nothingToUndo);
+        // 兩指都在同一頁裡 → 復原那一頁；跨頁 / 在頁外 → 這次輕點不算
+        final tapPage = _tapTargetPage([
+          if (_finger1Initial != null) _finger1Initial!,
+          if (_finger2Initial != null) _finger2Initial!,
+        ]);
+        if (tapPage != null) {
+          if (_canUndoAt(tapPage)) {
+            undo(pageIndex: tapPage);
+            _showHudMessage(S.current.undone);
+          } else {
+            _showHudMessage(S.current.nothingToUndo);
+          }
         }
       }
     }
@@ -3416,11 +3466,15 @@ class CanvasController extends ChangeNotifier {
         if (_matrixBeforeGesture != null) {
           transformation = _matrixBeforeGesture!;
         }
-        if (canRedo) {
-          redo();
-          _showHudMessage(S.current.redone, icon: Icons.redo);
-        } else {
-          _showHudMessage(S.current.nothingToRedo, icon: Icons.redo);
+        // 三指都在同一頁裡 → 重做那一頁；跨頁 / 在頁外 → 這次輕點不算
+        final tapPage = _tapTargetPage(_threeFingerInitial);
+        if (tapPage != null) {
+          if (_canRedoAt(tapPage)) {
+            redo(pageIndex: tapPage);
+            _showHudMessage(S.current.redone, icon: Icons.redo);
+          } else {
+            _showHudMessage(S.current.nothingToRedo, icon: Icons.redo);
+          }
         }
       }
     }
@@ -3944,7 +3998,14 @@ class CanvasController extends ChangeNotifier {
     }
   }
 
-  void undo() {
+  /// [pageIndex] 不為 null 時復原那一頁 (輕點手勢：手指都在那頁裡)；
+  /// 否則復原畫面上看到的那一頁 (與頁碼一致)
+  void undo({int? pageIndex}) {
+    if (pageIndex != null) {
+      _activatePage(pageIndex);
+    } else {
+      syncCurrentToFocus();
+    }
     if (_undoStack.isNotEmpty) {
       final command = _undoStack.removeLast();
       command.undo(_historyStrokes);
@@ -3956,7 +4017,12 @@ class CanvasController extends ChangeNotifier {
     }
   }
 
-  void redo() {
+  void redo({int? pageIndex}) {
+    if (pageIndex != null) {
+      _activatePage(pageIndex);
+    } else {
+      syncCurrentToFocus();
+    }
     if (_redoStack.isNotEmpty) {
       final command = _redoStack.removeLast();
       command.redo(_historyStrokes);
