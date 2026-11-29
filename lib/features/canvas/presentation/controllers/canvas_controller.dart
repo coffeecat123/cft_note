@@ -3440,8 +3440,8 @@ class CanvasController extends ChangeNotifier {
         // ★ 解決問題 1：只有真正能 Undo 時才執行並顯示「已復原」，否則顯示「無可復原項目」
         // 兩指都在同一頁裡 → 復原那一頁；跨頁 / 在頁外 → 這次輕點不算
         final tapPage = _tapTargetPage([
-          if (_finger1Initial != null) _finger1Initial!,
-          if (_finger2Initial != null) _finger2Initial!,
+          ?_finger1Initial,
+          ?_finger2Initial,
         ]);
         if (tapPage != null) {
           if (_canUndoAt(tapPage)) {

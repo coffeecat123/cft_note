@@ -23,6 +23,10 @@ class HistoryLayerPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    // ★ 先裁在畫布範圍內：否則超出畫布左 / 上緣的紙張與高清圖塊 margin 也會被畫出來，
+    // 平常在螢幕外看不到，返回書架 (編輯頁整頁滑出) 時就會露出來變成殘留
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
     canvas.save();
     canvas.transform(controller.transformation.storage);
 
@@ -43,6 +47,7 @@ class HistoryLayerPainter extends CustomPainter {
     }
 
     canvas.restore();
+    canvas.restore(); // 畫布範圍裁切
 
     if (continuous) controller.trimPictureCache(indices.toSet());
   }
@@ -187,6 +192,10 @@ class ActiveLayerPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    // ★ 先裁在畫布範圍內：否則超出畫布左 / 上緣的紙張與高清圖塊 margin 也會被畫出來，
+    // 平常在螢幕外看不到，返回書架 (編輯頁整頁滑出) 時就會露出來變成殘留
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
     canvas.save();
     canvas.transform(controller.transformation.storage);
     // 連續模式：筆劃、套索、橡皮擦都是「目前編輯頁」的座標，移到該頁的位置再畫
@@ -279,6 +288,7 @@ class ActiveLayerPainter extends CustomPainter {
       _paintFrameHandles(canvas, controller.selectionFrame);
     }
     canvas.restore();
+    canvas.restore(); // 畫布範圍裁切
   }
 
 

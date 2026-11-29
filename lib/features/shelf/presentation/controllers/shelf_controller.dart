@@ -584,12 +584,12 @@ class ShelfController extends ChangeNotifier {
     final stillUsed = <String>{
       for (final nb in notebooks)
         for (final p in nb.pages)
-          if (p.pdfFilePath != null) p.pdfFilePath!,
+          ?p.pdfFilePath,
     };
     final candidates = <String>{
       for (final nb in removed)
         for (final p in nb.pages)
-          if (p.pdfFilePath != null) p.pdfFilePath!,
+          ?p.pdfFilePath,
     };
     for (final path in candidates.difference(stillUsed)) {
       await PdfService.evictDocument(path);
