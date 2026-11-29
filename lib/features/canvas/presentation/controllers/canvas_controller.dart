@@ -2694,60 +2694,6 @@ class CanvasController extends ChangeNotifier {
   final List<_PanSample> _panSamples = [];
   Offset _panDir = Offset.zero; // 衰減累計的原始移動方向
   int _panAxis = 0; // 0 = 自由, 1 = 只動 x, 2 = 只動 y
-  bool _pinchZoomed = false; // 雙指手勢中真的有縮放 (縮放過就不慣性滑動)
-  Offset? _pendingPinchFling; // 雙指其中一指離開時就算好的平移速度
-  int _pendingPinchFlingAt = 0;
-
-  // 雙指意圖判斷 (逐事件、直接看兩指這一步的移動方向)：
-  //   兩指同向移動 (中點位移 pan)       → 平移
-  //   兩指沿連線相向 / 相背 (zoom 分量) → 縮放
-  // 不做死區、不累計歷史；第一個有效動作就決定模式。判錯一兩個事件也無妨：
-  // 平移被當縮放時倍率 ≈ 1，縮放被當平移時中點位移 ≈ 0，畫面都不會跳。
-  // 只有「連續 2 個事件都指向另一個模式」才切換，避免兩指抖動時來回跳。
-  Offset? _intentPrev0, _intentPrev1;
-  int _tfMode = 0; // 0 = 未決定, 1 = 平移, 2 = 縮放
-  int _tfPending = 0; // 連續指向另一個模式的事件數
-  static const double _zoomOverPanRatio = 0.6; // 縮放分量要大於平移分量的這個倍數才算縮放
-  static const double _intentMinMove = 0.6; // 這一步總位移低於此值 (px) 視為沒動，沿用原模式
-
-  void _resetPinchIntent() {
-    _intentPrev0 = null;
-    _intentPrev1 = null;
-    _tfMode = 0;
-    _tfPending = 0;
-  }
-
-  /// 回傳這個 move 事件該用的模式 (1 = 平移, 2 = 縮放)。
-  int _classifyTwoFinger(Offset p0, Offset p1) {
-    final a = _intentPrev0, b = _intentPrev1;
-    _intentPrev0 = p0;
-    _intentPrev1 = p1;
-    if (a == null || b == null) return _tfMode == 0 ? 1 : _tfMode;
-    final axis = p1 - p0;
-    final len = axis.distance;
-    if (len < 1e-6) return _tfMode == 0 ? 1 : _tfMode;
-
-    final v0 = p0 - a, v1 = p1 - b;
-    final panLen = ((v0 + v1) / 2).distance; // 同向分量
-    final rel = (v1 - v0) / 2; // 相對分量
-    final u = axis / len;
-    final zoomLen = (rel.dx * u.dx + rel.dy * u.dy).abs(); // 只取沿連線的部分
-    if (panLen + zoomLen < _intentMinMove) {
-      return _tfMode == 0 ? 1 : _tfMode;
-    }
-
-    final want = zoomLen > panLen * _zoomOverPanRatio ? 2 : 1;
-    if (_tfMode == 0) {
-      _tfMode = want; // 第一個有效動作立刻決定
-      _tfPending = 0;
-    } else if (want == _tfMode) {
-      _tfPending = 0;
-    } else if (++_tfPending >= 2) {
-      _tfMode = want;
-      _tfPending = 0;
-    }
-    return _tfMode;
-  }
 
   bool _flinging = false;
   bool _flingStepping = false;
@@ -3058,13 +3004,10 @@ class CanvasController extends ChangeNotifier {
         _finger2Initial = pts[1];
         _initialTwoFingerDistance = (pts[0] - pts[1]).distance;
         _matrixBeforeGesture = transformation.clone();
-        _pinchZoomed = false;
-        _pendingPinchFling = null;
-        _resetPinchIntent();
+        _resetPanTracking(); // 清掉單指鎖軸殘留狀態
         _threeFingerTapCandidate = false;
       } else {
         _twoFingerTapCandidate = false;
-        _pinchZoomed = true; // 三指以上不做慣性
         _threeFingerSession = true; // 三指以上：不縮放、不平移
         if (_pointerPositions.length == 3) {
           final nowDown = DateTime.now();
@@ -3357,57 +3300,35 @@ class CanvasController extends ChangeNotifier {
         return;
       }
       if (_previousDistance > 0 && currentDistance > 0) {
-        final double rawScaleFactor = currentDistance / _previousDistance;
-        final Offset rawTranslation = currentMidpoint - _previousMidpoint;
+        final double rawScale = currentDistance / _previousDistance;
 
-        // 逐事件判斷：兩指同向 → 平移 (鎖軸 + 記錄慣性速度)；相向 / 相背 → 縮放
-        final bool zooming = _classifyTwoFinger(points[0], points[1]) == 2;
-        if (zooming &&
-            !_pinchZoomed &&
-            (currentDistance - _initialTwoFingerDistance).abs() > 6.0) {
-          _pinchZoomed = true; // 真的縮放過 → 放手不做慣性滑動
-          _panSamples.clear();
-        }
-        Offset deltaTranslation = rawTranslation;
-        if (!zooming) {
-          if (!_pinchZoomed) {
-            deltaTranslation = _applyAxisLock(rawTranslation);
-            _recordPanSample(deltaTranslation);
-          }
-        }
-
-        // 1. 計算目前的實際 2D 縮放倍率
+        // 兩指錨定：兩指落下的那兩個內容點永遠跟著手指 (中點 + 間距)。
+        // 不做平移 / 縮放模式判斷、不鎖軸 (只有單指平移才鎖軸)。
         final double currentScale = sqrt(
           transformation.storage[0] * transformation.storage[0] +
               transformation.storage[1] * transformation.storage[1],
         );
 
-        // 2. ★ 核心限制運算：預測下一刻的縮放倍率，並鉗制在 [minScale, maxScale]
-        // 還沒確定要縮放前倍率固定為 1 (純平移)
-        double effectiveScaleFactor = zooming ? rawScaleFactor : 1.0;
-        final double projectedScale = currentScale * effectiveScaleFactor;
-
-        if (projectedScale < minScale) {
-          effectiveScaleFactor = minScale / currentScale; // 貼齊下限 (30%)
-        } else if (projectedScale > maxScale) {
-          effectiveScaleFactor = maxScale / currentScale; // 貼齊上限 (500%)
+        // 只有碰到縮放上下限才修正倍率
+        double f = rawScale;
+        final double projected = currentScale * f;
+        if (projected < minScale) {
+          f = minScale / currentScale; // 貼齊下限 (30%)
+        } else if (projected > maxScale) {
+          f = maxScale / currentScale; // 貼齊上限 (500%)
         }
 
-        // 3. 套用有效縮放與平移矩陣
+        // 上一個中點的內容點 → 現在的中點，同時以間距比例縮放
         final Matrix4 deltaMatrix =
             Matrix4.translationValues(
-              currentMidpoint.dx + deltaTranslation.dx,
-              currentMidpoint.dy + deltaTranslation.dy,
+              currentMidpoint.dx,
+              currentMidpoint.dy,
               0.0,
             ) *
-            Matrix4.diagonal3Values(
-              effectiveScaleFactor,
-              effectiveScaleFactor,
-              1.0,
-            ) *
+            Matrix4.diagonal3Values(f, f, 1.0) *
             Matrix4.translationValues(
-              -currentMidpoint.dx,
-              -currentMidpoint.dy,
+              -_previousMidpoint.dx,
+              -_previousMidpoint.dy,
               0.0,
             );
 
@@ -3448,15 +3369,10 @@ class CanvasController extends ChangeNotifier {
     final bool wasTouchPan = _isTouchPanning;
     final bool wasImagePan = _isImagePanning && _imagePanTotal >= _tapSlop;
     final bool wasLassoPan = _isLassoPanning && _lassoPanMoved;
-    // 放手瞬間的平移速度 (單指平移；雙指則在第一指離開時就先算好)
+    // 放手瞬間的平移速度 (只有單指平移才有慣性；雙指手勢放手就停)
     Offset? flingV;
     if (wasTouchPan || wasImagePan || wasLassoPan) {
       flingV = _panReleaseVelocity();
-    } else if (_isScalingLocked && !_pinchZoomed) {
-      if (_pointerPositions.length == 2) {
-        _pendingPinchFling = _panReleaseVelocity();
-        _pendingPinchFlingAt = _panClock.elapsedMilliseconds;
-      }
     }
     _isTouchPanning = false;
     _isImagePanning = false;
@@ -3576,12 +3492,6 @@ class CanvasController extends ChangeNotifier {
     if (_pointerPositions.isEmpty) {
       final wasScaling =
           _isScalingLocked || wasTouchPan || wasImagePan || wasLassoPan;
-      if (_isScalingLocked &&
-          !_pinchZoomed &&
-          _panClock.elapsedMilliseconds - _pendingPinchFlingAt < 250) {
-        flingV ??= _pendingPinchFling; // 第二指也很快離開才算一次滑動
-      }
-      _pendingPinchFling = null;
       _isScalingLocked = false;
       _threeFingerSession = false;
       _gestureCancelled = false;
