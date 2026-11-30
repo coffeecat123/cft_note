@@ -740,23 +740,56 @@ class CanvasController extends ChangeNotifier {
   bool get canUndo => _canUndoAt(undoTargetIndex);
   bool get canRedo => _canRedoAt(undoTargetIndex);
 
-  /// 連續模式：所有手指 (螢幕座標) 都落在同一頁裡面 → 回傳那一頁；否則 null
+  /// 連續模式：決定輕點手勢要作用的頁面。
+  /// - 落在頁面「裡面」的手指決定頁面；頁面外的手指不參與決定 (但仍算在手指數量裡)
+  /// - 裡面的手指全部屬於同一頁 → 回傳那一頁
+  /// - 裡面的手指分屬不同頁 → 回傳 null (無法決定，不觸發)
+  /// - 所有手指都在頁面外 → 回傳離手指重心最近的那一頁
   int? _pageContainingAll(List<Offset> screenPoints) {
     if (!isContinuous || screenPoints.isEmpty || pages.isEmpty) return null;
     final inverse = Matrix4.inverted(transformation);
-    final pts = [
-      for (final p in screenPoints) MatrixUtils.transformPoint(inverse, p),
+    final scenePts = [
+      for (final sp in screenPoints) MatrixUtils.transformPoint(inverse, sp),
     ];
+    int? target;
+    for (final pt in scenePts) {
+      int? hit;
+      for (int i = 0; i < pages.length; i++) {
+        if (pageSceneRect(i).contains(pt)) {
+          hit = i;
+          break;
+        }
+      }
+      if (hit == null) continue; // 在頁面外：不參與決定
+      if (target != null && target != hit) return null; // 不同頁：無法決定
+      target = hit;
+    }
+    if (target != null) return target;
+
+    // 全部都在頁面外 → 取手指重心，找最靠近的頁面
+    var sum = Offset.zero;
+    for (final pt in scenePts) {
+      sum += pt;
+    }
+    final c = sum / scenePts.length.toDouble();
+    int best = 0;
+    double bestDist = double.infinity;
     for (int i = 0; i < pages.length; i++) {
       final r = pageSceneRect(i);
-      if (pts.every(r.contains)) return i;
+      final dx = max(max(r.left - c.dx, 0.0), c.dx - r.right);
+      final dy = max(max(r.top - c.dy, 0.0), c.dy - r.bottom);
+      final d = dx * dx + dy * dy;
+      if (d < bestDist) {
+        bestDist = d;
+        best = i;
+      }
     }
-    return null;
+    return best;
   }
 
   /// 輕點手勢 (雙指 undo / 三指 redo) 要作用的頁面：
   /// 單頁模式 = 目前頁；連續模式 = 手指都在裡面的那一頁。
-  /// 手指跨頁、或落在頁面外 → 回傳 null (這次輕點不算，什麼都不做)
+  /// 手指分屬不同頁 → 回傳 null；全在頁外 → 最靠近的頁面
   int? _tapTargetPage(List<Offset> screenPoints) =>
       isContinuous ? _pageContainingAll(screenPoints) : currentPageIndex;
 
