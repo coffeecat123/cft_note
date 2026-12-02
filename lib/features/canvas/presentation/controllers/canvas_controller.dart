@@ -700,6 +700,10 @@ class CanvasController extends ChangeNotifier {
   static const Duration _longPressDelay = Duration(milliseconds: 500);
   Timer? _lassoLongPressTimer; // 空白處長按 → 顯示「貼上」
   Timer? _pasteHoldTimer; // 套索以外的工具：空白處長按 → 顯示「貼上」
+  // 長按期間「完全不能動」：只要移動超過容許範圍就永久作廢 (回到原點也不算)
+  bool _pasteHoldArmed = false;
+  Offset _pasteHoldOrigin = Offset.zero;
+  int _pasteHoldGen = 0; // 每次重新計時 +1，讓舊的非同步回呼失效
   Offset _lassoDownScreen = Offset.zero;
   bool _selectionDragStarted = false;
   // 防誤觸下手指在套索圈外：單指平移畫布 (沒移動就放開 = 點一下取消選取；按住 = 長按貼上)
@@ -1189,7 +1193,7 @@ class CanvasController extends ChangeNotifier {
     _scrollSettleTimer?.cancel();
     _disposeRasters();
     _lassoLongPressTimer?.cancel();
-    _pasteHoldTimer?.cancel();
+    _cancelPasteHold();
     _clearPictureCache();
     _rasterHoldTimer?.cancel();
     activeRepaintNotifier.dispose();
@@ -1684,7 +1688,7 @@ class CanvasController extends ChangeNotifier {
 
     // 套索：取消圈選 / 長按；拖曳到一半就移回原位
     _lassoLongPressTimer?.cancel();
-    _pasteHoldTimer?.cancel();
+    _cancelPasteHold();
     _currentLassoDrawing.clear();
     _isPotentialNewLasso = false;
     _isLassoPanning = false;
@@ -3020,7 +3024,9 @@ class CanvasController extends ChangeNotifier {
   }
 
   void _updateHover(Offset screen) {
-    if (!_hoverTool || _pointerPositions.isNotEmpty) {
+    if (!_hoverTool ||
+        _pointerPositions.isNotEmpty ||
+        lassoMenu != LassoMenuKind.none) {
       _clearHover();
       return;
     }
@@ -3069,6 +3075,12 @@ class CanvasController extends ChangeNotifier {
     _lastPointerScreen = position;
     _clearHover();
     _resetPanTracking();
+    // 選單開著時在別處按下：立刻收起 (後面畫筆 / 橡皮擦 / 平移分支會提早 return，
+    // 不會 notifyListeners，選單就要等整筆畫完才消失)
+    if (lassoMenu != LassoMenuKind.none) {
+      lassoMenu = LassoMenuKind.none;
+      notifyListeners();
+    }
     if (_pointerPositions.isEmpty) _firstFingerDownTime = DateTime.now();
     // 圖片工具：手指也能移動 / 縮放圖片，不套用防誤觸
     if (palmRejection && currentTool != DrawingTool.image) {
@@ -3111,7 +3123,7 @@ class CanvasController extends ChangeNotifier {
       _currentLassoDrawing.clear();
       _isPotentialNewLasso = false;
       _lassoLongPressTimer?.cancel();
-      _pasteHoldTimer?.cancel();
+      _cancelPasteHold();
       _isLassoPanning = false;
       _lassoPanMoved = false;
       if (_isDraggingSelection) {
@@ -3192,7 +3204,7 @@ class CanvasController extends ChangeNotifier {
         _activatePageAt(position);
       }
       final scenePoint = toScene(position);
-      _pasteHoldTimer?.cancel();
+      _cancelPasteHold();
       lassoMenu = LassoMenuKind.none; // 任何新的觸碰都先收起選單
 
       if (_isInkTool) {
@@ -3258,6 +3270,12 @@ class CanvasController extends ChangeNotifier {
   void onPointerMove(int pointerId, Offset position, double pressure) {
     _lastPointerScreen = position;
     if (_ignoredPointers.contains(pointerId)) return;
+
+    // 貼上長按：期間不能動。超出容許範圍就作廢，之後移回原點也不會再觸發
+    if (_pasteHoldArmed &&
+        (position - _pasteHoldOrigin).distance >= _tapSlop) {
+      _cancelPasteHold();
+    }
 
     // 防誤觸：單指平移
     if (_isTouchPanning &&
@@ -3712,13 +3730,26 @@ class CanvasController extends ChangeNotifier {
     _warnIfOutOfPage(_selectionBoxes);
   }
 
+  /// 作廢目前的長按計時 (移動 / 第二根手指 / 換工具 / 新的觸碰…)
+  void _cancelPasteHold() {
+    _pasteHoldArmed = false;
+    _pasteHoldGen++;
+    _pasteHoldTimer?.cancel();
+  }
+
   /// 套索工具在空白處按住：剪貼簿有內容時，時間到就浮出「貼上」
   /// 套索以外的工具 (筆 / 螢光筆 / 橡皮擦 / 圖片)：在空白處按住不動 → 浮出「貼上」。
-  /// 剪貼簿有筆劃 / 圖片才會出現；手指移動、離開、第二根手指落下都會取消。
+  /// 剪貼簿有筆劃 / 圖片才會出現；按住期間只要移動超過容許範圍 (回到原點也不算)、
+  /// 離開、第二根手指落下 (平移 / 縮放) 都會永久取消。
   void _startPasteHold(Offset screen) {
-    _pasteHoldTimer?.cancel();
+    _cancelPasteHold();
+    final gen = _pasteHoldGen;
+    _pasteHoldArmed = true;
+    _pasteHoldOrigin = screen;
     bool stillHolding() =>
         !_disposed &&
+        _pasteHoldArmed &&
+        gen == _pasteHoldGen &&
         currentTool != DrawingTool.lasso &&
         !_isScalingLocked &&
         _pointerPositions.length == 1 &&
@@ -3733,10 +3764,15 @@ class CanvasController extends ChangeNotifier {
       final hasImage = await ClipboardImageService.hasImage();
       if (!stillHolding()) return; // 讀剪貼簿期間手指已離開 / 移動
       if (!hasClipboard && !hasImage) return;
+      _pasteHoldArmed = false;
       // 按著的這一點不是要畫的：放棄那個小點 / 形狀辨識
       _currentPoints.clear();
       _resetShapeState();
       clearSelection();
+      // 橡皮擦：選單出來後感應圈要消失 (手勢被取消後抬手不會再走清圈流程)
+      eraserPosition = null;
+      _lastEraseScenePoint = null;
+      _clearHover();
       lassoMenu = LassoMenuKind.paste;
       lassoMenuAnchor = screen;
       lassoMenuCanPasteStrokes = hasClipboard;

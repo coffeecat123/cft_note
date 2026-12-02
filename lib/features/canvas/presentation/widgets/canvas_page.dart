@@ -699,7 +699,7 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
                 ),
               ),
 
-              // 套索：在圈選範圍內點一下 → 剪下 / 複製 / 刪除 / 截圖；空白處點一下 → 貼上
+              // 套索：在圈選範圍內點一下 → 剪下 / 複製 / 刪除 / 截圖；空白處長按 (期間不能移動) → 貼上
               if (_controller.lassoMenu != LassoMenuKind.none)
                 Positioned.fill(
                   child: LassoContextMenu(
