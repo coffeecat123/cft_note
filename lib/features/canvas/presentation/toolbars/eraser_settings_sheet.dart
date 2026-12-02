@@ -85,9 +85,12 @@ class _EraserSettingsSheetState extends State<EraserSettingsSheet> {
                   height: _radius * 2,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: (onDark ? Colors.white : Colors.black).withAlpha(25),
+                    color: (onDark ? Colors.white : Colors.black).withAlpha(40),
                     border: Border.all(
-                      color: onDark ? Colors.white70 : Colors.black54,
+                      width: 1,
+                      color: onDark
+                          ? Colors.white.withAlpha(235)
+                          : const Color(0xE6202124),
                     ),
                   ),
                 ),

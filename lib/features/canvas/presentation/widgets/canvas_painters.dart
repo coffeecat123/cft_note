@@ -253,29 +253,40 @@ class ActiveLayerPainter extends CustomPainter {
       path.close();
       _drawDashedPath(canvas, path, dashedPaint, dashWidth: 6.0, dashSpace: 4.0);
     }
- if (controller.currentTool == DrawingTool.eraser && controller.eraserPosition != null) {
-      final center = controller.eraserPosition!;
-      final radius = controller.currentEraseRadius;
-
-      // 深色紙張上改用白色，橡皮擦圈才看得到
+    if (controller.currentTool == DrawingTool.eraser &&
+        controller.eraserPosition != null) {
       final cp = controller.currentPage;
-      final bool onDarkPaper =
-          cp.isBlank && cp.background.color.computeLuminance() < 0.5;
-
-      // 1. 半透明灰色填充
-      final fillPaint = Paint()
-        ..color = (onDarkPaper ? Colors.white : Colors.black).withAlpha(25)
-        ..style = PaintingStyle.fill;
-      canvas.drawCircle(center, radius, fillPaint);
-
-      // 2. 深灰色細邊框線 (筆寬隨縮放自適應)
-      final borderPaint = Paint()
-        ..color = onDarkPaper ? Colors.white70 : Colors.black54
-        ..strokeWidth = 1.0 / (controller.zoomPercentage / 100)
-        ..style = PaintingStyle.stroke;
-      canvas.drawCircle(center, radius, borderPaint);
+      _paintEraserRing(
+        canvas,
+        controller.eraserPosition!,
+        controller.currentEraseRadius,
+        cp.isBlank && cp.background.color.computeLuminance() < 0.5,
+      );
     }
     canvas.restore(); // 結束紙張裁切
+
+    // 懸停預覽 (橡皮擦圈 / 螢光筆筆頭)：畫在懸停所在的那一頁，不一定是目前編輯頁
+    final hoverAt = controller.hoverScene;
+    if (hoverAt != null &&
+        controller.eraserPosition == null &&
+        controller.hoverPageIndex < controller.pages.length &&
+        (controller.currentTool == DrawingTool.eraser ||
+            controller.currentTool == DrawingTool.highlighter)) {
+      final hp = controller.hoverPageIndex;
+      final hPage = controller.pages[hp];
+      final shift = controller.pageOrigin(hp) - controller.currentPageOrigin;
+      final bool dark =
+          hPage.isBlank && hPage.background.color.computeLuminance() < 0.5;
+      canvas.save();
+      canvas.translate(shift.dx, shift.dy);
+      canvas.clipRect(Rect.fromLTWH(0, 0, hPage.width, hPage.height));
+      if (controller.currentTool == DrawingTool.eraser) {
+        _paintEraserRing(canvas, hoverAt, controller.currentEraseRadius, dark);
+      } else {
+        _paintHighlighterTip(canvas, hoverAt, dark);
+      }
+      canvas.restore();
+    }
 
     // 圖片模式：選取框 + 握把
     final selected = controller.selectedImage;
@@ -291,6 +302,66 @@ class ActiveLayerPainter extends CustomPainter {
     canvas.restore(); // 畫布範圍裁切
   }
 
+
+  /// 橡皮擦圈：填色 + 反色外暈 + 深色 / 白色主邊框，任何底色都看得到
+  void _paintEraserRing(
+    Canvas canvas,
+    Offset center,
+    double radius,
+    bool onDarkPaper,
+  ) {
+    final double px = 1.0 / (controller.zoomPercentage / 100); // 1 個螢幕像素
+
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..color = (onDarkPaper ? Colors.white : Colors.black).withAlpha(40)
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..color = (onDarkPaper ? Colors.black : Colors.white).withAlpha(200)
+        ..strokeWidth = 2.0 * px
+        ..style = PaintingStyle.stroke,
+    );
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..color = onDarkPaper
+            ? Colors.white.withAlpha(235)
+            : const Color(0xE6202124)
+        ..strokeWidth = 1.0 * px
+        ..style = PaintingStyle.stroke,
+    );
+  }
+
+  /// 螢光筆懸停筆頭：用和筆劃相同的顏色 / 透明度畫一顆實際粗細的圓，
+  /// 外圈細邊框確保白紙上也看得到。太小時至少保留約 4 個螢幕像素的半徑。
+  void _paintHighlighterTip(Canvas canvas, Offset center, bool onDarkPaper) {
+    final double px = 1.0 / (controller.zoomPercentage / 100);
+    final brush = controller.brush;
+    final double radius = max(brush.size / 2, 4.0 * px);
+
+    canvas.drawCircle(
+      center,
+      radius,
+      Stroke.paintFor(controller.strokeColor, brush),
+    );
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..color = onDarkPaper
+            ? Colors.white.withAlpha(200)
+            : const Color(0x99202124)
+        ..strokeWidth = 1.5 * px
+        ..style = PaintingStyle.stroke,
+    );
+  }
 
   /// 旋轉外框；右下角 = 縮放握把 (以中心為基準)，上方圓形 = 旋轉握把，右上角 = 刪除握把
   /// (大小以螢幕像素為準)

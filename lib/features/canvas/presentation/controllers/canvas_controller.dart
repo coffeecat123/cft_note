@@ -283,6 +283,7 @@ class CanvasController extends ChangeNotifier {
     _schedulePrefsSave();
     clearSelection();
     eraserPosition = null;
+    hoverScene = null;
     if (!isContinuous) _clearPictureCache();
     if (!viewportSize.isEmpty) {
       transformation = _placementFor(currentPageIndex, scale);
@@ -1729,6 +1730,7 @@ class CanvasController extends ChangeNotifier {
     if (changed) _cancelActiveGesture();
     currentTool = tool;
     eraserPosition = null; // ★ 切換工具時清空圓圈
+    hoverScene = null;
     activeRepaintNotifier.notifyListeners();
     // 換工具一定清掉選取與浮出的選單 (圖片模式 → 套索時，圖片選單 / 選取也不能留著)
     if (changed || tool != DrawingTool.lasso) {
@@ -2992,6 +2994,65 @@ class CanvasController extends ChangeNotifier {
     return true;
   }
 
+  // ==========================================
+  // 懸停 (滑鼠 / 手寫筆懸在螢幕上方，還沒碰到)：橡皮擦圈、螢光筆筆頭預覽
+  // 獨立於「目前編輯頁」：自己記下懸停落在哪一頁 + 該頁座標，
+  // 連續模式下懸在別頁上方也能顯示，且不會切換目前頁。
+  // ==========================================
+  PointerDeviceKind _lastDownKind = PointerDeviceKind.stylus;
+  Offset? _lastPointerScreen; // 最後一個指標的螢幕座標 (抬起後接續懸停用)
+
+  /// 懸停位置 (hoverPageIndex 那一頁的頁面座標)；null = 不顯示
+  Offset? hoverScene;
+  int hoverPageIndex = 0;
+
+  bool get _hoverTool =>
+      currentTool == DrawingTool.eraser || currentTool == DrawingTool.highlighter;
+
+  /// 螢幕座標落在哪一頁 (紙張外 = null)。單頁模式只有目前頁。
+  int? _pageIndexAtScene(Offset raw) {
+    if (pageSceneRect(currentPageIndex).contains(raw)) return currentPageIndex;
+    if (!isContinuous) return null;
+    for (int i = 0; i < pages.length; i++) {
+      if (pageSceneRect(i).contains(raw)) return i;
+    }
+    return null;
+  }
+
+  void _updateHover(Offset screen) {
+    if (!_hoverTool || _pointerPositions.isNotEmpty) {
+      _clearHover();
+      return;
+    }
+    final raw = MatrixUtils.transformPoint(
+      Matrix4.inverted(transformation),
+      screen,
+    );
+    final idx = _pageIndexAtScene(raw);
+    if (idx == null) {
+      _clearHover();
+      return;
+    }
+    hoverPageIndex = idx;
+    hoverScene = raw - pageOrigin(idx);
+    activeRepaintNotifier.notifyListeners();
+  }
+
+  void _clearHover() {
+    if (hoverScene == null) return;
+    hoverScene = null;
+    activeRepaintNotifier.notifyListeners();
+  }
+
+  void onPointerHover(Offset position, PointerDeviceKind kind) {
+    if (kind == PointerDeviceKind.touch) return; // 手指沒有懸停
+    _lastPointerScreen = position;
+    _updateHover(position);
+  }
+
+  /// 滑鼠移出畫布 / 筆離開感應範圍
+  void onPointerHoverExit() => _clearHover();
+
   // 1. 手指落下
   void onPointerDown(
     int pointerId,
@@ -3004,6 +3065,9 @@ class CanvasController extends ChangeNotifier {
       refreshDetail();
       viewSignal.fire();
     }
+    _lastDownKind = kind;
+    _lastPointerScreen = position;
+    _clearHover();
     _resetPanTracking();
     if (_pointerPositions.isEmpty) _firstFingerDownTime = DateTime.now();
     // 圖片工具：手指也能移動 / 縮放圖片，不套用防誤觸
@@ -3192,6 +3256,7 @@ class CanvasController extends ChangeNotifier {
 
   // 2. 移動中
   void onPointerMove(int pointerId, Offset position, double pressure) {
+    _lastPointerScreen = position;
     if (_ignoredPointers.contains(pointerId)) return;
 
     // 防誤觸：單指平移
@@ -3429,6 +3494,15 @@ class CanvasController extends ChangeNotifier {
 
   // 3. 離地
   void onPointerUp(int pointerId, {bool canceled = false}) {
+    _onPointerUpImpl(pointerId, canceled: canceled);
+    // 滑鼠 / 手寫筆抬起後仍在懸停：用最後位置接續顯示 (手指則不顯示)
+    final at = _lastPointerScreen;
+    if (!canceled && at != null && _lastDownKind != PointerDeviceKind.touch) {
+      _updateHover(at);
+    }
+  }
+
+  void _onPointerUpImpl(int pointerId, {bool canceled = false}) {
     if (_ignoredPointers.remove(pointerId)) return;
     _touchIds.remove(pointerId);
     _penIds.remove(pointerId);

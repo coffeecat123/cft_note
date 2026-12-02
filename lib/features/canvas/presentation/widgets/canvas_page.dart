@@ -652,8 +652,13 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
             fit: StackFit.expand,
             children: [
               Positioned.fill(
-                child: Listener(
+                child: MouseRegion(
+                  // 滑鼠 / 手寫筆離開畫布 → 收掉懸停圈
+                  onExit: (_) => _controller.onPointerHoverExit(),
+                  child: Listener(
                   behavior: HitTestBehavior.opaque,
+                  onPointerHover: (e) =>
+                      _controller.onPointerHover(e.localPosition, e.kind),
                   onPointerDown: (e) => _controller.onPointerDown(
                     e.pointer,
                     e.localPosition,
@@ -689,6 +694,7 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
                         ),
                       ),
                     ],
+                  ),
                   ),
                 ),
               ),
