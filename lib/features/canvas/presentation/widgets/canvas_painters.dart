@@ -16,9 +16,21 @@ class HistoryLayerPainter extends CustomPainter {
     for (final a in _shadowAlpha) Paint()..color = Color.fromARGB(a, 0, 0, 0),
   ];
 
+  // 暗色紙的光暈：紙張顏色和畫布底色太接近時，黑色陰影看不出來，
+  // 改在紙張外圍疊幾層漸淡的半透明白色實色矩形 (由外到內，和陰影一樣純填色、成本很低)
+  static const List<double> _glowInflate = [24, 16, 10, 5, 2];
+  static const List<int> _glowAlpha = [6, 8, 10, 12, 14];
+  static final List<Paint> _glowPaints = [
+    for (final a in _glowAlpha) Paint()..color = Color.fromARGB(a, 255, 255, 255),
+  ];
+
   final CanvasController controller;
+
+  /// 畫布四周的底色：紙張顏色和它太接近時，要在頁面外圍畫淡色光暈，否則看不出頁面範圍
+  final Color workspaceColor;
+
   // 監聽控制器本身 + 縮放/平移訊號 (雙指縮放時整頁不重建，只重繪畫布)
-  HistoryLayerPainter(this.controller)
+  HistoryLayerPainter(this.controller, {required this.workspaceColor})
     : super(repaint: Listenable.merge([controller, controller.viewSignal]));
 
   @override
@@ -72,6 +84,20 @@ class HistoryLayerPainter extends CustomPainter {
     // 2. 實心底紙：空白頁用自己的紙張顏色；PDF 頁面維持純白 (底圖會蓋在上面)
     final bool isBlank = page.pdfFilePath == null;
     final PageBackground background = page.background;
+
+    // 1.5 紙張和畫布底色太接近 (亮度差 < 0.1)：紙張外圍疊白色光暈代替看不見的黑陰影。
+    // 只是 5 個純填色矩形 (沒有離屏緩衝)，成本和縮放倍率無關，所以不設倍率上限，
+    // 放大平移到頁面邊緣時邊界也一直看得到；連續模式也畫。
+    if (isBlank &&
+        (background.color.computeLuminance() -
+                    workspaceColor.computeLuminance())
+                .abs() <
+            0.1) {
+      for (int k = 0; k < _glowInflate.length; k++) {
+        canvas.drawRect(pageRect.inflate(_glowInflate[k]), _glowPaints[k]);
+      }
+    }
+
     canvas.drawRect(
       pageRect,
       Paint()..color = isBlank ? background.color : Colors.white,

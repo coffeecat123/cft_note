@@ -1,8 +1,8 @@
 // lib/features/document/data/page_image_store.dart
 //
 // 圖片檔的匯入 / 讀取：
-//  匯入：解碼 → 長邊縮到 [maxSide] 以內 → 轉成 PNG 存進 App 資料夾。
-//        這樣 EXIF 旋轉已經套用、格式固定 (PDF 匯出才吃得下)、記憶體也有上限。
+//  匯入：解碼 → (長邊超過 [maxSide] 才縮小) → 轉成無損 PNG 存進 App 資料夾。
+//        這樣 EXIF 旋轉已經套用、格式固定 (PDF 匯出才吃得下)，畫質維持原始。
 //  讀取：按需解碼成 ui.Image，頁面離開畫面時由 PageImageManager 釋放。
 import 'dart:io';
 import 'dart:math' as math;
@@ -23,7 +23,7 @@ class ImportedImage {
 class PageImageStore {
   PageImageStore._();
 
-  static const int maxSide = 2560;
+  static const int maxSide = 8192; // 只是防爆記憶體的保險；一般照片 / 截圖維持原始解析度
   static const String _dirName = 'cft_images';
   static Future<Directory>? _dirFuture;
   static int _seq = 0;

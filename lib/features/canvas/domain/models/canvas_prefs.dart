@@ -41,6 +41,10 @@ class CanvasPrefs {
   /// 最近使用的頁面背景 (最新的在前，與「最近使用顏色」相同的概念)
   final List<PageBackground> recentBackgrounds;
 
+  /// 新增空白頁的大小 (頁面單位 pt，預設 A4 直式 595 × 842)
+  final double blankPageWidth;
+  final double blankPageHeight;
+
   /// 橡皮擦半徑 (螢幕像素)
   final double eraserRadius;
 
@@ -76,6 +80,8 @@ class CanvasPrefs {
     this.lastBlankBackground = PageBackground.standard,
     this.newPageStyle = NewPageStyle.lastUsed,
     this.recentBackgrounds = const [],
+    this.blankPageWidth = 595.0,
+    this.blankPageHeight = 842.0,
     this.eraserRadius = 15.0,
     this.eraseTargetPen = true,
     this.eraseTargetHighlighter = true,
@@ -103,6 +109,8 @@ class CanvasPrefs {
     'lastBlankBackground': lastBlankBackground.toJson(),
     'newPageStyle': newPageStyle.name,
     'recentBackgrounds': recentBackgrounds.map((b) => b.toJson()).toList(),
+    'blankPageWidth': blankPageWidth,
+    'blankPageHeight': blankPageHeight,
     'eraserRadius': eraserRadius,
     'eraseTargetPen': eraseTargetPen,
     'eraseTargetHighlighter': eraseTargetHighlighter,
@@ -157,6 +165,12 @@ class CanvasPrefs {
               .map(PageBackground.fromJson)
               .toList()
           : const [],
+      blankPageWidth: json['blankPageWidth'] is num
+          ? (json['blankPageWidth'] as num).toDouble().clamp(100.0, 3000.0).toDouble()
+          : 595.0,
+      blankPageHeight: json['blankPageHeight'] is num
+          ? (json['blankPageHeight'] as num).toDouble().clamp(100.0, 3000.0).toDouble()
+          : 842.0,
       eraserRadius: json['eraserRadius'] is num
           ? (json['eraserRadius'] as num).toDouble().clamp(5.0, 60.0).toDouble()
           : 15.0,

@@ -20,6 +20,7 @@ import '../toolbars/brush_settings_sheet.dart';
 import '../toolbars/color_settings_sheet.dart';
 import '../toolbars/eraser_settings_sheet.dart';
 import '../toolbars/lasso_settings_sheet.dart';
+import '../toolbars/blank_page_size_dialog.dart';
 import '../toolbars/page_background_sheet.dart';
 import 'canvas_painters.dart';
 import 'lasso_context_menu.dart';
@@ -683,7 +684,10 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
                     children: [
                       RepaintBoundary(
                         child: CustomPaint(
-                          painter: HistoryLayerPainter(_controller),
+                          painter: HistoryLayerPainter(
+                            _controller,
+                            workspaceColor: context.appColors.workspace,
+                          ),
                           size: Size.infinite,
                         ),
                       ),
@@ -1002,6 +1006,8 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
           _confirmDeleteCurrentPage();
         } else if (value == 'layout') {
           _showLayoutModeDialog();
+        } else if (value == 'blank_size') {
+          _showBlankPageSizeDialog();
         } else if (value == 'shot_quality') {
           _showScreenshotQualityDialog();
         } else if (value == 'palm') {
@@ -1028,6 +1034,31 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
               ),
               Text(
                 _controller.layoutMode.label,
+                style: TextStyle(fontSize: 11, color: context.cs.onSurfaceVariant),
+              ),
+              Icon(Icons.chevron_right, size: 18, color: Colors.grey[500]),
+            ],
+          ),
+        ),
+        PopupMenuItem<String>(
+          value: 'blank_size',
+          child: Row(
+            children: [
+              const Icon(
+                Icons.crop_portrait,
+                size: 18,
+                color: Colors.blueAccent,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(s.blankPageSize, style: const TextStyle(fontSize: 13)),
+              ),
+              Text(
+                BlankPageSizeDialog.labelFor(
+                  s,
+                  _controller.blankPageWidth,
+                  _controller.blankPageHeight,
+                ),
                 style: TextStyle(fontSize: 11, color: context.cs.onSurfaceVariant),
               ),
               Icon(Icons.chevron_right, size: 18, color: Colors.grey[500]),
@@ -1334,6 +1365,18 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
     );
     if (selected != null && mounted) {
       _controller.setScreenshotScale(selected);
+    }
+  }
+
+  /// 設定之後新增的空白頁大小 (預設 A4；不影響已存在的頁面)
+  Future<void> _showBlankPageSizeDialog() async {
+    final size = await BlankPageSizeDialog.show(
+      context,
+      width: _controller.blankPageWidth,
+      height: _controller.blankPageHeight,
+    );
+    if (size != null && mounted) {
+      _controller.setBlankPageSize(size.width, size.height);
     }
   }
 

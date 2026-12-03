@@ -408,7 +408,15 @@ class S {
   String get scopeAllBlankPagesHint =>
       _t('套用到此筆記本的所有空白頁 (PDF 頁面不受影響)',
           'Applies to every blank page in this notebook (PDF pages are not affected)');
-  String get newPageStyle => _t('新增空白頁的樣式', 'Style for new blank pages');
+  String get newPageStyle => _t('新增空白頁的背景', 'Background for new blank pages');
+  String get blankPageSize => _t('空白頁大小', 'Blank page size');
+  String get blankPageSizeHint => _t(
+        '只影響之後新增的空白頁；已存在的頁面、PDF 與圖片頁不變。背景樣式請到「頁面背景」設定。',
+        'Only affects blank pages added later. Existing pages, PDF pages and image pages are unchanged. Set the background in Page background.');
+  String get pageSizeCustom => _t('自訂', 'Custom');
+  String get pageSizeLandscape => _t('橫向', 'Landscape');
+  String get pageSizeWidthMm => _t('寬 (mm)', 'Width (mm)');
+  String get pageSizeHeightMm => _t('高 (mm)', 'Height (mm)');
   String get newPageLastUsed => _t('上次修改的', 'Last used');
   String get newPageSameAsCurrent => _t('與目前頁面相同', 'Same as current');
   String get currentPageIsPdf => _t(

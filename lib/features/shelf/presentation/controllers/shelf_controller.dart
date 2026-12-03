@@ -474,6 +474,8 @@ class ShelfController extends ChangeNotifier {
       pages: [
         NotePage(
           id: 'page_1',
+          width: CanvasPrefs.initial.blankPageWidth,
+          height: CanvasPrefs.initial.blankPageHeight,
           background: CanvasPrefs.initial.lastBlankBackground,
         ),
       ],

@@ -869,6 +869,8 @@ class CanvasController extends ChangeNotifier {
     layoutMode = prefs.layoutMode;
     lastBlankBackground = prefs.lastBlankBackground;
     newPageStyle = prefs.newPageStyle;
+    blankPageWidth = prefs.blankPageWidth;
+    blankPageHeight = prefs.blankPageHeight;
     recentBackgrounds.addAll(prefs.recentBackgrounds.take(8));
     eraserScreenRadius = prefs.eraserRadius;
     eraseTargetPen = prefs.eraseTargetPen;
@@ -1268,6 +1270,8 @@ class CanvasController extends ChangeNotifier {
       favoriteColors: List.of(favoriteColors),
       lastBlankBackground: lastBlankBackground,
       newPageStyle: newPageStyle,
+      blankPageWidth: blankPageWidth,
+      blankPageHeight: blankPageHeight,
       recentBackgrounds: List.of(recentBackgrounds),
       eraserRadius: eraserScreenRadius,
       eraseTargetPen: eraseTargetPen,
@@ -1503,6 +1507,22 @@ class CanvasController extends ChangeNotifier {
   PageBackground lastBlankBackground = PageBackground.standard;
   NewPageStyle newPageStyle = NewPageStyle.lastUsed;
 
+  /// 之後「新增空白頁」的大小 (與背景樣式是兩個獨立的設定：
+  /// 這裡只管紙張大小，背景由頁面背景選單的「新增空白頁的背景」決定)。
+  /// 不影響已存在的頁面，也不影響 PDF / 圖片頁 (它們各自有原始尺寸)。
+  double blankPageWidth = 595.0;
+  double blankPageHeight = 842.0;
+
+  void setBlankPageSize(double width, double height) {
+    final w = width.clamp(100.0, 3000.0).toDouble();
+    final h = height.clamp(100.0, 3000.0).toDouble();
+    if (w == blankPageWidth && h == blankPageHeight) return;
+    blankPageWidth = w;
+    blankPageHeight = h;
+    _schedulePrefsSave();
+    notifyListeners();
+  }
+
   /// 最近使用的頁面背景 (最新在前，最多 8 個)
   final List<PageBackground> recentBackgrounds = [];
 
@@ -1575,6 +1595,8 @@ class CanvasController extends ChangeNotifier {
     final at = before ? currentPageIndex : currentPageIndex + 1;
     final newPage = NotePage(
       id: 'page_${DateTime.now().millisecondsSinceEpoch}',
+      width: blankPageWidth,
+      height: blankPageHeight,
       background: _backgroundForNewPage(),
     );
     // 這裡的 pages.insert 會直接插入 currentNotebook.pages！
@@ -1584,7 +1606,7 @@ class CanvasController extends ChangeNotifier {
     if (isContinuous) _placeCurrent();
   }
 
-  /// 匯入圖片成為新頁面：頁寬 595，頁高依圖片比例，圖片鎖定當作背景鋪滿整頁。
+  /// 匯入圖片成為新頁面：頁寬 595，頁高依圖片原始比例，圖片鎖定當作背景鋪滿整頁。
   /// 圖片無法解碼時回傳 false。
   Future<bool> insertImagePage(Uint8List bytes, {bool before = false}) async {
     final imported = await PageImageStore.importBytes(bytes);
@@ -1601,14 +1623,9 @@ class CanvasController extends ChangeNotifier {
     const double pageW = 595.0;
     final iw = imported.image.width.toDouble();
     final ih = imported.image.height.toDouble();
-    final pageH = (pageW * ih / iw).clamp(300.0, 2400.0).toDouble();
-    // 等比縮放貼齊頁面 (一般剛好鋪滿；極端長寬比被限制高度時置中、保持比例)
-    final s = min(pageW / iw, pageH / ih);
-    final rect = Rect.fromCenter(
-      center: Offset(pageW / 2, pageH / 2),
-      width: iw * s,
-      height: ih * s,
-    );
+    // 頁面比例 = 圖片比例 (不夾限高度)，圖片剛好鋪滿整頁：比例不變、不裁切、不留白
+    final pageH = pageW * ih / iw;
+    final rect = Rect.fromLTWH(0, 0, pageW, pageH);
 
     final newPage = NotePage(
       id: 'img_page_${DateTime.now().millisecondsSinceEpoch}',
