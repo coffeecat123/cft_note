@@ -31,11 +31,10 @@ class PageBackgroundSheet extends StatefulWidget {
 }
 
 class _PageBackgroundSheetState extends State<PageBackgroundSheet> {
-  late bool _scopeAll;
   late PageBackground _bg;
   late NewPageStyle _newStyle;
   bool _showCustom = false;
-  bool _changed = false; // 這次開啟選單有修改過 → 關閉時記入「最近使用」
+  bool _changed = false; // 這次開啟選單有修改 / 套用過 → 關閉時記入「最近使用」
   late double _hue, _sat, _val;
 
   CanvasController get _c => widget.controller;
@@ -43,8 +42,6 @@ class _PageBackgroundSheetState extends State<PageBackgroundSheet> {
   @override
   void initState() {
     super.initState();
-    // 目前是 PDF 頁面時，只有「所有空白頁」有意義
-    _scopeAll = !_c.currentPageIsBlank;
     _bg = _c.backgroundForSheet;
     _newStyle = _c.newPageStyle;
     _syncHsv(_bg.color);
@@ -57,7 +54,8 @@ class _PageBackgroundSheetState extends State<PageBackgroundSheet> {
     _val = hsv.value;
   }
 
-  bool get _enabled => _scopeAll ? _c.blankPageCount > 0 : _c.currentPageIsBlank;
+  // 有任何空白頁就可以調整 (目前頁面是 PDF 時，調整只會預覽，要按「套用到所有空白頁」才生效)
+  bool get _enabled => _c.blankPageCount > 0;
 
   @override
   void dispose() {
@@ -68,9 +66,40 @@ class _PageBackgroundSheetState extends State<PageBackgroundSheet> {
 
   void _setBg(PageBackground bg) {
     if (!_enabled) return;
-    _changed = true;
     setState(() => _bg = bg);
-    _c.applyPageBackground(bg, allBlankPages: _scopeAll);
+    // 一律先改「目前這一頁」並即時更新 (拖滑桿 / 換色馬上看得到)。
+    // 目前是 PDF 頁面時沒有頁面可改，只更新預覽。其他空白頁要按「套用到所有空白頁」。
+    if (_c.currentPageIsBlank) {
+      _changed = true;
+      _c.applyPageBackground(bg, allBlankPages: false);
+    }
+  }
+
+  /// 二次確認後，把目前的背景套用到所有空白頁
+  Future<void> _applyAll() async {
+    final s = S.of(context);
+    final n = _c.blankPageCount;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.confirmApplyAllTitle, style: const TextStyle(fontSize: 16)),
+        content: Text(s.confirmApplyAllBody(n), style: const TextStyle(fontSize: 14)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(s.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(s.confirm),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    _changed = true;
+    _c.applyPageBackground(_bg, allBlankPages: true);
+    setState(() {});
   }
 
   @override
@@ -113,7 +142,7 @@ class _PageBackgroundSheetState extends State<PageBackgroundSheet> {
                             fontSize: 18, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 14),
 
-                    // ── 預覽 + 套用範圍 ──
+                    // ── 預覽 + 套用到所有空白頁 ──
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -123,36 +152,20 @@ class _PageBackgroundSheetState extends State<PageBackgroundSheet> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              _label(s.applyTo),
-                              const SizedBox(height: 6),
                               SizedBox(
                                 width: double.infinity,
-                                child: SegmentedButton<bool>(
-                                  showSelectedIcon: false,
-                                  segments: [
-                                    ButtonSegment(
-                                      value: false,
-                                      label: Text(s.scopeCurrentPage,
-                                          maxLines: 2,
-                                          textAlign: TextAlign.center,
-                                          style: const TextStyle(fontSize: 12)),
-                                    ),
-                                    ButtonSegment(
-                                      value: true,
-                                      label: Text(s.scopeAllBlankPages,
-                                          maxLines: 2,
-                                          textAlign: TextAlign.center,
-                                          style: const TextStyle(fontSize: 12)),
-                                    ),
-                                  ],
-                                  selected: {_scopeAll},
-                                  onSelectionChanged: (v) =>
-                                      setState(() => _scopeAll = v.first),
+                                child: ElevatedButton(
+                                  onPressed: enabled ? _applyAll : null,
+                                  child: Text(
+                                    s.applyToAllBlankPages(_c.blankPageCount),
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
                                 ),
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                _scopeAll ? s.scopeAllBlankPagesHint : '',
+                                s.scopeAllBlankPagesHint,
                                 style: TextStyle(
                                     fontSize: 11, color: cs.onSurfaceVariant),
                               ),
@@ -162,7 +175,7 @@ class _PageBackgroundSheetState extends State<PageBackgroundSheet> {
                       ],
                     ),
 
-                    if (!enabled) ...[
+                    if (!enabled || !_c.currentPageIsBlank) ...[
                       const SizedBox(height: 10),
                       Container(
                         padding: const EdgeInsets.all(10),
@@ -177,7 +190,7 @@ class _PageBackgroundSheetState extends State<PageBackgroundSheet> {
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                _scopeAll ? s.noBlankPages : s.currentPageIsPdf,
+                                !enabled ? s.noBlankPages : s.currentPageIsPdf,
                                 style: TextStyle(
                                     fontSize: 12, color: cs.onSurfaceVariant),
                               ),
@@ -318,7 +331,10 @@ class _PageBackgroundSheetState extends State<PageBackgroundSheet> {
       );
     }
 
-    return Wrap(
+    // 色彩工作台目前的顏色 (筆 / 螢光筆工具各自的顏色)；紙張必須不透明
+    final studioColor = _c.strokeColor.withAlpha(255);
+
+    final wrap = Wrap(
       spacing: 12,
       runSpacing: 10,
       children: [
@@ -337,6 +353,46 @@ class _PageBackgroundSheetState extends State<PageBackgroundSheet> {
           tooltip: s.customColor,
           onTap: () => setState(() => _showCustom = !_showCustom),
           child: Icon(Icons.palette_outlined, size: 18, color: cs.onSurface),
+        ),
+      ],
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        wrap,
+        const SizedBox(height: 10),
+        // 複製色彩工作台目前的顏色當作紙張顏色
+        InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () {
+            _syncHsv(studioColor);
+            _setBg(_bg.copyWith(color: studioColor));
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: studioColor,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: cs.outlineVariant, width: 1.5),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Icon(Icons.colorize, size: 16, color: cs.onSurfaceVariant),
+                const SizedBox(width: 6),
+                Text(
+                  s.useStudioColor,
+                  style: TextStyle(fontSize: 12, color: cs.onSurface),
+                ),
+              ],
+            ),
+          ),
         ),
       ],
     );

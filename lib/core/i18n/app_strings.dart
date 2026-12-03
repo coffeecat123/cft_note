@@ -397,17 +397,23 @@ class S {
   String get pageBackground => _t('頁面背景', 'Page background');
   String get paperColor => _t('紙張顏色', 'Paper color');
   String get customColor => _t('自訂顏色', 'Custom color');
+  String get useStudioColor =>
+      _t('使用色彩工作台目前的顏色', 'Use current Color Studio color');
   String get gridLines => _t('格線', 'Grid lines');
   String get gridNone => _t('無', 'None');
   String get gridHorizontal => _t('橫線', 'Horizontal');
   String get gridVertical => _t('直線', 'Vertical');
   String get gridBoth => _t('方格', 'Grid');
-  String get applyTo => _t('套用範圍', 'Apply to');
-  String get scopeCurrentPage => _t('僅目前頁面', 'This page only');
-  String get scopeAllBlankPages => _t('所有空白頁', 'All blank pages');
   String get scopeAllBlankPagesHint =>
-      _t('套用到此筆記本的所有空白頁 (PDF 頁面不受影響)',
-          'Applies to every blank page in this notebook (PDF pages are not affected)');
+      _t('調整會即時改到目前這一頁；要改其他空白頁請按上方按鈕 (PDF 頁面不受影響)',
+          'Changes apply to this page right away; tap the button above to apply them to every blank page (PDF pages are not affected)');
+  String applyToAllBlankPages(int n) =>
+      _t('套用到所有空白頁 ($n 頁)', 'Apply to all blank pages ($n)');
+  String get confirmApplyAllTitle =>
+      _t('套用到所有空白頁？', 'Apply to all blank pages?');
+  String confirmApplyAllBody(int n) => _t(
+        '會把此筆記本的 $n 頁空白頁都改成目前的紙張顏色與格線，此操作無法復原 (PDF 頁面不受影響)。',
+        'This changes the paper color and grid of all $n blank pages in this notebook and cannot be undone (PDF pages are not affected).');
   String get newPageStyle => _t('新增空白頁的背景', 'Background for new blank pages');
   String get blankPageSize => _t('空白頁大小', 'Blank page size');
   String get blankPageSizeHint => _t(
@@ -420,9 +426,8 @@ class S {
   String get newPageLastUsed => _t('上次修改的', 'Last used');
   String get newPageSameAsCurrent => _t('與目前頁面相同', 'Same as current');
   String get currentPageIsPdf => _t(
-        '目前是 PDF 頁面，背景設定只對空白頁有效。可切換到「所有空白頁」一次修改。',
-        'This is a PDF page, so these settings only affect blank pages. '
-            'Switch to “All blank pages” to change them all at once.',
+        '目前是 PDF 頁面，調整只會預覽；按「套用到所有空白頁」才會改到空白頁。',
+        'This is a PDF page, so changes are only previewed; tap “Apply to all blank pages” to change the blank pages.',
       );
   String get gridSpacing => _t('格線間隔', 'Grid spacing');
   String get recentBackgrounds => _t('最近使用 (長按移除)', 'Recent (long-press to remove)');

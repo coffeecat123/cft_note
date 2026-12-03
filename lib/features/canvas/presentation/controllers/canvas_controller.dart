@@ -1550,6 +1550,7 @@ class CanvasController extends ChangeNotifier {
       currentPage.isBlank ? currentPage.background : lastBlankBackground;
 
   /// 套用背景。[allBlankPages] = true → 此筆記本所有空白頁；false → 只有目前頁。
+  /// (不進復原堆疊；改所有空白頁前，面板會先二次確認)
   void applyPageBackground(PageBackground bg, {required bool allBlankPages}) {
     bool changed = false;
     if (allBlankPages) {
