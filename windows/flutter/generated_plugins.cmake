@@ -6,7 +6,6 @@ list(APPEND FLUTTER_PLUGIN_LIST
   file_selector_windows
   gal
   irondash_engine_context
-  pdfx
   super_native_extensions
   url_launcher_windows
   share_plus
