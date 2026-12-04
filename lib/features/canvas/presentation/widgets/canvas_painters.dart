@@ -50,6 +50,17 @@ class HistoryLayerPainter extends CustomPainter {
     final indices = controller.visiblePageIndices(view);
     final continuous = controller.isContinuous;
 
+    // ★ 光暈要在「所有頁面的紙」之前先畫完：
+    // 以前每頁是「自己的光暈 → 自己的紙」，下一頁的光暈會壓在上一頁的紙上，
+    // 兩頁間隙裡的光暈也會互相疊加變亮。分成兩輪後，紙一律蓋在所有光暈上面。
+    for (final i in indices) {
+      final origin = controller.pageOrigin(i);
+      canvas.save();
+      canvas.translate(origin.dx, origin.dy);
+      _paintGlow(canvas, i, continuous);
+      canvas.restore();
+    }
+
     for (final i in indices) {
       final origin = controller.pageOrigin(i);
       canvas.save();
@@ -62,6 +73,30 @@ class HistoryLayerPainter extends CustomPainter {
     canvas.restore(); // 畫布範圍裁切
 
     if (continuous) controller.trimPictureCache(indices.toSet());
+  }
+
+  /// 暗色紙的白色光暈 (紙張和畫布底色亮度差 < 0.1 時才畫)。
+  /// 只畫光暈，不畫紙；由 [paint] 在所有頁面的紙之前統一呼叫。
+  void _paintGlow(Canvas canvas, int index, bool continuous) {
+    final page = controller.pages[index];
+    if (page.pdfFilePath != null) return; // PDF 頁面是純白紙，不需要
+    final background = page.background;
+    final double diff =
+        (background.color.computeLuminance() -
+                workspaceColor.computeLuminance())
+            .abs();
+    if (diff >= 0.1) return;
+
+    // 連續模式：光暈最大外擴不得超過頁距的一半，
+    // 相鄰兩頁的光暈才不會在間隙裡重疊而加深。單頁模式沒有鄰頁，維持原大小。
+    final double scale = continuous
+        ? min(1.0, (CanvasController.pageGap / 2) / _glowInflate.first)
+        : 1.0;
+
+    final Rect pageRect = Rect.fromLTWH(0, 0, page.width, page.height);
+    for (int k = 0; k < _glowInflate.length; k++) {
+      canvas.drawRect(pageRect.inflate(_glowInflate[k] * scale), _glowPaints[k]);
+    }
   }
 
   void _paintPage(Canvas canvas, int index, bool continuous, Rect viewInPage) {
@@ -84,19 +119,6 @@ class HistoryLayerPainter extends CustomPainter {
     // 2. 實心底紙：空白頁用自己的紙張顏色；PDF 頁面維持純白 (底圖會蓋在上面)
     final bool isBlank = page.pdfFilePath == null;
     final PageBackground background = page.background;
-
-    // 1.5 紙張和畫布底色太接近 (亮度差 < 0.1)：紙張外圍疊白色光暈代替看不見的黑陰影。
-    // 只是 5 個純填色矩形 (沒有離屏緩衝)，成本和縮放倍率無關，所以不設倍率上限，
-    // 放大平移到頁面邊緣時邊界也一直看得到；連續模式也畫。
-    if (isBlank &&
-        (background.color.computeLuminance() -
-                    workspaceColor.computeLuminance())
-                .abs() <
-            0.1) {
-      for (int k = 0; k < _glowInflate.length; k++) {
-        canvas.drawRect(pageRect.inflate(_glowInflate[k]), _glowPaints[k]);
-      }
-    }
 
     canvas.drawRect(
       pageRect,
