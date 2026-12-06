@@ -72,13 +72,15 @@ class _ShelfPageState extends State<ShelfPage> {
 
   void _openNotebook(Notebook notebook) async {
     _controller.openNotebook(notebook);
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (ctx) => CanvasPage(shelfController: _controller),
-      ),
+    final route = MaterialPageRoute(
+      builder: (ctx) => CanvasPage(shelfController: _controller),
     );
+    await Navigator.push(context, route);
     // 存檔已由 CanvasPage 離開時排程；這裡只需要讓書架刷新縮圖 / 排序
+    if (mounted) _controller.refresh();
+    // push 的 Future 在返回動畫開始時就完成，此時 CanvasPage 還沒 dispose (標籤清單可能尚未同步)。
+    // 等轉場結束再刷新一次，系統返回鍵 / 側滑返回時「繼續編輯」數量才會正確。
+    await route.completed;
     if (mounted) _controller.refresh();
   }
 

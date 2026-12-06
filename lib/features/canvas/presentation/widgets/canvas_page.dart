@@ -66,14 +66,23 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
     _firstDirtyAt = null;
     _controller.saveCurrentPage();
     _controller.flushPrefs();
+    _syncShelfTabs();
+    widget.shelfController.markNotebooksDirty(_controller.takeTouchedNotebookIds());
+    unawaited(widget.shelfController.saveToDisk()); // 只存檔、不通知書架重建
+  }
+
+  /// 把畫布的標籤清單 / 聚焦索引同步回書架 (不存檔、不通知)。
+  /// 離開畫布前必須先呼叫：Navigator.pop 的 Future 在返回動畫「開始」時就完成，
+  /// 書架會在 dispose 之前先重繪，若等到 dispose 才同步，「繼續編輯」就會殘留。
+  void _syncShelfTabs() {
     final shelf = widget.shelfController;
-    shelf.activeTabIndex = _controller.activeNotebookIndex;
     shelf.openTabs.clear();
-    if (!_controller.allTabsClosed) {
+    if (_controller.allTabsClosed) {
+      shelf.activeTabIndex = 0;
+    } else {
+      shelf.activeTabIndex = _controller.activeNotebookIndex;
       shelf.openTabs.addAll(_controller.openNotebooks);
     }
-    shelf.markNotebooksDirty(_controller.takeTouchedNotebookIds());
-    unawaited(shelf.saveToDisk()); // 只存檔、不通知書架重建
   }
 
   @override
@@ -107,13 +116,7 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
     _controller.onContentChanged = null;
     _controller.saveCurrentPage();
     // ★ 同步標籤清單與聚焦索引回書架
-    widget.shelfController.activeTabIndex = _controller.activeNotebookIndex;
-    widget.shelfController.openTabs.clear();
-    if (_controller.allTabsClosed) {
-      widget.shelfController.activeTabIndex = 0;
-    } else {
-      widget.shelfController.openTabs.addAll(_controller.openNotebooks);
-    }
+    _syncShelfTabs();
     // 延後到返回轉場結束後再存檔，避免返回書架時卡頓 (只重寫有改動的筆記本)
     widget.shelfController.markNotebooksDirty(_controller.takeTouchedNotebookIds());
     widget.shelfController.saveToDiskSoon();
@@ -158,8 +161,7 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
                         tooltip: s.backToShelf,
                         onPressed: () {
                           _controller.saveCurrentPage();
-                          widget.shelfController.activeTabIndex =
-                              _controller.activeNotebookIndex;
+                          _syncShelfTabs();
                           Navigator.of(context).pop();
                         },
                       ),
@@ -351,6 +353,7 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
                                         borderRadius: BorderRadius.circular(10),
                                         onTap: () =>
                                             _controller.closeTab(index, () {
+                                              _syncShelfTabs(); // 先清掉書架的標籤，再返回
                                               Navigator.of(context).pop();
                                             }),
                                         child: const Padding(

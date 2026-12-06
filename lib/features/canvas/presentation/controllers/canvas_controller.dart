@@ -916,18 +916,24 @@ class CanvasController extends ChangeNotifier {
     currentNotebook.transformMatrix = _savedMatrix(); // ★ 保存視野 (只存檔，不更新修改時間)
     onContentChanged?.call();
 
-    // 2. 切換標籤
+    // 2. 切換標籤，並還原目標筆記本的頁碼與視野
     activeNotebookIndex = index;
+    _enterActiveNotebook();
+  }
 
+  /// 把目前 (activeNotebookIndex 指到的) 筆記本載入畫布：
+  /// 校正頁碼 → 還原它自己的視野矩陣 → 載入頁面。
+  /// 切換 Tab 與「關閉目前 Tab 後自動跳到別的 Tab」都要走這裡，
+  /// 否則 transformation 還是舊筆記本的位置，視野就會跑到很遠的地方。
+  void _enterActiveNotebook() {
     if (pages.isEmpty) {
       pages.add(NotePage(id: 'page_1'));
       touchedNotebookIds.add(currentNotebook.id);
     }
 
-    // 先校正頁碼：resetZoom 會用 currentPage，舊筆記本的頁碼套在新筆記本上可能越界
+    // 先校正頁碼：舊筆記本的頁碼套在新筆記本上可能越界
     currentPageIndex = currentNotebook.lastViewedPageIndex.clamp(0, pages.length - 1);
 
-    // 3. ★ 還原目標筆記本的縮放與平移矩陣
     if (currentNotebook.transformMatrix != null) {
       var restored = Matrix4.fromList(currentNotebook.transformMatrix!);
       if (isContinuous) {
@@ -937,11 +943,13 @@ class CanvasController extends ChangeNotifier {
       }
       transformation = restored;
     } else {
-      resetZoom(); // 若無紀錄則置中
+      // 沒有紀錄：直接以 currentPageIndex 置中 (不用 focusPageIndex，它是由舊矩陣推算的)
+      hudMessage = null;
+      transformation = _placementFor(currentPageIndex, 1.0);
     }
 
-    final targetPage = currentNotebook.lastViewedPageIndex.clamp(0, pages.length - 1);
-    _loadPageState(targetPage);
+    _loadPageState(currentPageIndex);
+    refreshDetail();
   }
 
   // ★ 開啟新標籤頁
@@ -971,33 +979,28 @@ class CanvasController extends ChangeNotifier {
       return;
     }
 
-    // 1. 如果關閉的是當前選中的標籤，先保存當前頁面
-    if (index == activeNotebookIndex) {
+    final wasActive = index == activeNotebookIndex;
+
+    // 1. 如果關閉的是當前選中的標籤，先保存它 (含視野)；移除後 pages 會指向別的筆記本
+    if (wasActive) {
       _saveCurrentPageState();
-      currentNotebook.lastViewedPageIndex = _savedPageIndex;
     }
 
     // 2. 移除該標籤
     openNotebooks.removeAt(index);
 
-    // 3. 校準當前選取的標籤索引，防止越界
-    if (activeNotebookIndex >= openNotebooks.length) {
-      activeNotebookIndex = openNotebooks.length - 1;
+    if (!wasActive) {
+      // 關的是別的標籤：目前看的筆記本不變，只要修正索引 (左邊的被移除會讓索引左移)
+      if (index < activeNotebookIndex) activeNotebookIndex--;
+      onContentChanged?.call(); // 同步書架的標籤清單
+      notifyListeners();
+      return;
     }
 
-    // ★★★ 防護：確保當前筆記本至少有 1 頁，絕不為空 (絕對不能呼叫 pages.clear()！) ★★★
-    if (currentNotebook.pages.isEmpty) {
-      currentNotebook.pages.add(NotePage(id: 'page_1'));
-      touchedNotebookIds.add(currentNotebook.id);
-    }
-
-    // 4. 安全載入當前筆記本的閱讀頁碼
-    final targetPage = currentNotebook.lastViewedPageIndex.clamp(
-      0,
-      currentNotebook.pages.length - 1,
-    );
-    _loadPageState(targetPage);
-    notifyListeners();
+    // 3. 關掉的是目前這個 → 跳到右邊鄰居 (沒有就跳最後一個)，並還原它自己的視野
+    activeNotebookIndex = index.clamp(0, openNotebooks.length - 1);
+    _enterActiveNotebook();
+    onContentChanged?.call(); // 同步書架的標籤清單
   }
 
   // 頁碼變動時即時更新紀錄
