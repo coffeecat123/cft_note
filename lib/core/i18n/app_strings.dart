@@ -103,7 +103,6 @@ class S {
   String get myShelf => _t('我的筆記櫃', 'My Notebooks');
   String get untitledNotebook => _t('未命名筆記', 'Untitled Note');
   String get untitledFolder => _t('未命名資料夾', 'Untitled Folder');
-  String get defaultNotebookTitle => _t('日常速記', 'Quick Notes');
 
   String get deleteFolder => _t('刪除資料夾', 'Delete Folder');
   String confirmDeleteEmptyFolder(String name) =>
@@ -177,6 +176,8 @@ class S {
 
   String get addEllipsis => _t('新增...', 'New...');
   String get newNotebook => _t('新增筆記本', 'New Notebook');
+  String get emptyShelfHint =>
+      _t('點上方「＋」卡片開始吧', 'tap the “+” card to get started');
   String get newItem => _t('新增項目', 'New Item');
   String get importPdf => _t('匯入 PDF', 'Import PDF');
   String get importPdfFailed =>

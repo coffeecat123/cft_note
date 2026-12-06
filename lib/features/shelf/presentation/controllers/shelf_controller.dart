@@ -167,16 +167,8 @@ class ShelfController extends ChangeNotifier {
     if (loaded != null && loaded.isNotEmpty) {
       notebooks = loaded;
     } else {
-      notebooks = [
-        Notebook(
-          id: 'default_1',
-          title: S.current.defaultNotebookTitle,
-          coverColor: const Color(0xFF2B3A4A),
-          updatedAt: DateTime.now(),
-        ),
-      ];
-      _dirtyNotebookIds.add(notebooks.first.id);
-      await _persist();
+      // 不預設建立筆記本：書架留空，由使用者自己新增 (避免刪光後重開又長出一本)
+      notebooks = [];
     }
 
     try {

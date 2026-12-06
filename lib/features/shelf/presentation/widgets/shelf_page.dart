@@ -601,6 +601,22 @@ class _ShelfPageState extends State<ShelfPage> {
           _controller.viewMode == ShelfViewMode.grid
               ? _buildGridView()
               : _buildListView(),
+          if (_controller.currentFolders.isEmpty &&
+              _controller.currentNotebooks.isEmpty &&
+              !inFolder)
+            Align(
+              alignment: const Alignment(0, 0.7),
+              child: IgnorePointer(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 32),
+                  child: Text(
+                    S.of(context).emptyShelfHint,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: cs.onSurfaceVariant, fontSize: 14),
+                  ),
+                ),
+              ),
+            ),
           if (_dragging && inFolder) _buildMoveUpBanner(),
         ],
       ),
