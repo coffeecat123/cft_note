@@ -198,6 +198,9 @@ class S {
   String get chooseCoverColor => _t('選擇封面顏色', 'Choose a cover color');
   String get duplicate => _t('製作副本', 'Duplicate');
   String get copySuffix => _t('(副本)', '(Copy)');
+  String get tabInfoRoot => _t('最外層', 'Top level');
+  String tabInfoFolder(String path) => _t('資料夾：$path', 'Folder: $path');
+  String tabInfoModified(String time) => _t('最後編輯：$time', 'Last edited: $time');
 
   String loadError(Object e) => _t(
         '讀取存檔時發生錯誤，為保護現有資料，本次使用期間不會寫入存檔。\n$e',

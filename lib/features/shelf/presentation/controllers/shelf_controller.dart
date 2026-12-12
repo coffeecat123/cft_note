@@ -142,6 +142,20 @@ class ShelfController extends ChangeNotifier {
     return null;
   }
 
+  /// 資料夾的完整路徑 (例如「課程 / 數學」)；null / 找不到回傳空字串 (代表最外層)
+  String folderPathOf(String? folderId) {
+    final names = <String>[];
+    final seen = <String>{};
+    var id = folderId;
+    while (id != null && seen.add(id)) {
+      final f = _folderById(id);
+      if (f == null) break;
+      names.insert(0, f.name);
+      id = f.parentFolderId;
+    }
+    return names.join(' / ');
+  }
+
   ShelfController({AppSettings? settings}) : _settings = settings {
     viewMode = settings?.shelfViewMode ?? ShelfViewMode.grid;
     sortKey = settings?.shelfSortKey ?? ShelfSortKey.modified;

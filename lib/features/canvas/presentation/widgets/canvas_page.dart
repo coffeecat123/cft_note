@@ -13,6 +13,7 @@ import '../../../pdf_import_export/services/image_pick_service.dart';
 import '../../../pdf_import_export/services/notebook_file_service.dart';
 import '../../../pdf_import_export/services/pdf_export_service.dart';
 import '../../../pdf_import_export/services/pdf_service.dart';
+import '../../../shelf/domain/models/notebook.dart';
 import '../../../shelf/presentation/controllers/shelf_controller.dart';
 import '../../domain/models/tools.dart';
 import '../controllers/canvas_controller.dart';
@@ -41,6 +42,40 @@ class CanvasPage extends StatefulWidget {
 class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
   /// 「＋」選單的插入位置：true = 目前頁之前，false = 之後 (選單關掉後仍記住)
   bool _insertBefore = false;
+
+  /// 每個標籤一個 Tooltip 的 key：手指點「已選取的標籤」時用來手動顯示詳細資訊
+  final Map<String, GlobalKey<TooltipState>> _tabTipKeys = {};
+
+  Timer? _tabTipTimer;
+  String? _tabTipShownFor; // 目前顯示詳細資訊的標籤 id
+
+  void _hideTabTip() {
+    _tabTipTimer?.cancel();
+    _tabTipTimer = null;
+    if (_tabTipShownFor == null) return;
+    _tabTipShownFor = null;
+    Tooltip.dismissAllToolTips();
+  }
+
+  void _showTabTip(String id) {
+    _tabTipTimer?.cancel();
+    _tabTipShownFor = id;
+    _tabTipKeys[id]?.currentState?.ensureTooltipVisible();
+    _tabTipTimer = Timer(const Duration(seconds: 3), _hideTabTip);
+  }
+
+  /// 標籤的詳細資訊：完整標題、所在資料夾、最後編輯時間
+  String _tabTipMessage(Notebook nb) {
+    final s = S.of(context);
+    String two(int v) => v.toString().padLeft(2, '0');
+    final t = nb.updatedAt.toLocal();
+    final time =
+        '${t.year}/${two(t.month)}/${two(t.day)} ${two(t.hour)}:${two(t.minute)}';
+    final path = widget.shelfController.folderPathOf(nb.folderId);
+    return '${nb.title}\n'
+        '${s.tabInfoFolder(path.isEmpty ? s.tabInfoRoot : path)}\n'
+        '${s.tabInfoModified(time)}';
+  }
 
   late final CanvasController _controller;
 
@@ -113,6 +148,7 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _autosaveTimer?.cancel();
+    _tabTipTimer?.cancel();
     _controller.onContentChanged = null;
     _controller.saveCurrentPage();
     // ★ 同步標籤清單與聚焦索引回書架
@@ -284,10 +320,32 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
                                 key: ValueKey(nb.id),
                                 behavior: HitTestBehavior.opaque,
                                 onTap: () {
+                                  // 再點一次「已選取的標籤」：顯示詳細資訊
+                                  // (觸控時長按已被拖曳排序佔用，所以改用這個方式)
+                                  if (index == _controller.activeNotebookIndex) {
+                                    // 已顯示就收起來，否則顯示 (4 秒後自動消失)
+                                    if (_tabTipShownFor == nb.id) {
+                                      _hideTabTip();
+                                    } else {
+                                      _showTabTip(nb.id);
+                                    }
+                                    return;
+                                  }
+                                  _hideTabTip(); // 切換標籤時一併收起
                                   _controller.switchTab(index);
                                   widget.shelfController.activeTabIndex = index;
                                 },
-                                child: Container(
+                                // 滑鼠懸停顯示詳細資訊 (triggerMode.manual：不加長按手勢，不影響拖曳排序)
+                                child: Tooltip(
+                                  key: _tabTipKeys.putIfAbsent(
+                                    nb.id,
+                                    () => GlobalKey<TooltipState>(),
+                                  ),
+                                  message: _tabTipMessage(nb),
+                                  triggerMode: TooltipTriggerMode.manual,
+                                  waitDuration: const Duration(milliseconds: 500),
+                                  showDuration: const Duration(seconds: 3),
+                                  child: Container(
                                   margin: const EdgeInsets.only(
                                     top: 4,
                                     right: 4,
@@ -296,9 +354,7 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
                                   constraints: const BoxConstraints(
                                     minWidth: 100,
                                   ),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                  ),
+                                  padding: const EdgeInsets.only(left: 10),
                                   decoration: BoxDecoration(
                                     color: isActive
                                         ? colors.toolbar
@@ -346,26 +402,31 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
                                         ],
                                       ),
                                       ),
-                                      const SizedBox(width: 6),
+                                      const SizedBox(width: 2),
 
                                       // 關閉標籤 (×)
                                       InkWell(
-                                        borderRadius: BorderRadius.circular(10),
+                                        borderRadius: const BorderRadius.only(topRight: Radius.circular(8)),
                                         onTap: () =>
                                             _controller.closeTab(index, () {
                                               _syncShelfTabs(); // 先清掉書架的標籤，再返回
                                               Navigator.of(context).pop();
                                             }),
-                                        child: const Padding(
-                                          padding: EdgeInsets.all(6.0),
-                                          child: Icon(
-                                            Icons.close,
-                                            size: 14,
-                                            color: Colors.grey,
+                                        // 圖示不變大，但點擊範圍撐到 40 x 44 (整個標籤高度、貼齊右緣)
+                                        child: const SizedBox(
+                                          width: 40,
+                                          height: 44,
+                                          child: Center(
+                                            child: Icon(
+                                              Icons.close,
+                                              size: 15,
+                                              color: Colors.grey,
+                                            ),
                                           ),
                                         ),
                                       ),
                                     ],
+                                  ),
                                   ),
                                 ),
                               );
@@ -663,12 +724,15 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
                   behavior: HitTestBehavior.opaque,
                   onPointerHover: (e) =>
                       _controller.onPointerHover(e.localPosition, e.kind),
-                  onPointerDown: (e) => _controller.onPointerDown(
-                    e.pointer,
-                    e.localPosition,
-                    _normalizedPressure(e),
-                    kind: e.kind,
-                  ),
+                  onPointerDown: (e) {
+                    _hideTabTip(); // 點畫布 → 收起標籤詳細資訊
+                    _controller.onPointerDown(
+                      e.pointer,
+                      e.localPosition,
+                      _normalizedPressure(e),
+                      kind: e.kind,
+                    );
+                  },
                   onPointerMove: (e) => _controller.onPointerMove(
                     e.pointer,
                     e.localPosition,
