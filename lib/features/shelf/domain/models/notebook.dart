@@ -13,6 +13,9 @@ class Notebook {
   String? folderId;
   List<double>? transformMatrix;
 
+  /// 移到垃圾桶的時間 (null = 正常筆記本)
+  DateTime? deletedAt;
+
   Notebook({
     required this.id,
     required this.title,
@@ -22,6 +25,7 @@ class Notebook {
     this.lastViewedPageIndex = 0,
     this.folderId,
     this.transformMatrix,
+    this.deletedAt,
   }) : pages = pages ?? [NotePage(id: 'page_1')];
 
   // ★ 補回此 getter：取得總頁數
@@ -71,6 +75,7 @@ class Notebook {
     'lastViewedPageIndex': lastViewedPageIndex,
     'folderId': folderId,
     'transformMatrix': transformMatrix, // ★ 存檔矩陣
+    'deletedAt': deletedAt?.toIso8601String(),
     'pages': pages.map((p) => p.toJson()).toList(),
   };
 
@@ -82,6 +87,7 @@ class Notebook {
       updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? '') ?? DateTime.now(),
       lastViewedPageIndex: (json['lastViewedPageIndex'] as int?) ?? 0,
       folderId: json['folderId'] as String?,
+      deletedAt: DateTime.tryParse(json['deletedAt'] as String? ?? ''),
       transformMatrix: (json['transformMatrix'] as List?)?.map((e) => (e as num).toDouble()).toList(), // ★ 讀取矩陣
       pages: (json['pages'] as List? ?? []).map((p) => NotePage.fromJson(p as Map<String, dynamic>)).toList(),
     );

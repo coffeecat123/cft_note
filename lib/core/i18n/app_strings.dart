@@ -148,6 +148,82 @@ class S {
 
   String movedTo(String item, String target) =>
       _t('已將「$item」移到「$target」', 'Moved “$item” to “$target”');
+
+  // ---- 筆記櫃：多選 ----
+  String get selectItems => _t('選取', 'Select');
+  String get cancelSelection => _t('取消選取', 'Cancel selection');
+  String selectedCount(int n) => _t('已選取 $n 項', '$n selected');
+  String get moveSelected => _t('移動到…', 'Move to…');
+  String get moveSelectedTitle => _t('移動到哪個資料夾？', 'Move to which folder?');
+  String movedItemsTo(int n, String target) => _t(
+        '已將 $n 個項目移到「$target」',
+        'Moved $n ${_n(n, 'item', 'items')} to “$target”',
+      );
+  String get deleteSelectedTitle => _t('刪除選取的項目', 'Delete selected items');
+  String confirmDeleteSelected(
+    int notebooks,
+    int folders,
+    int innerNotebooks,
+    int innerFolders,
+  ) {
+    final hasInner = innerNotebooks > 0 || innerFolders > 0;
+    return _t(
+      '將 $notebooks 本筆記本與 $folders 個資料夾移到垃圾桶'
+          '${hasInner ? '（資料夾內另有 $innerNotebooks 本筆記本、$innerFolders 個子資料夾會一起移入）' : ''}'
+          '，30 天內可以還原。',
+      'Move $notebooks ${_n(notebooks, 'notebook', 'notebooks')} and $folders '
+          '${_n(folders, 'folder', 'folders')} to the trash'
+          '${hasInner ? ' (plus $innerNotebooks ${_n(innerNotebooks, 'notebook', 'notebooks')} and $innerFolders ${_n(innerFolders, 'subfolder', 'subfolders')} inside the folders)' : ''}'
+          '. You can restore them within 30 days.',
+    );
+  }
+  String deletedItems(int n) => movedToTrash(n);
+
+  // ---- 垃圾桶 ----
+  String get trash => _t('垃圾桶', 'Trash');
+  String get moveToTrash => _t('移到垃圾桶', 'Move to Trash');
+  String movedToTrash(int n) => _t(
+        '已將 $n 個項目移到垃圾桶',
+        'Moved $n ${_n(n, 'item', 'items')} to the trash',
+      );
+  String trashConfirmNotebook(String title) => _t(
+        '將「$title」移到垃圾桶？30 天內可以還原。',
+        'Move “$title” to the trash? You can restore it within 30 days.',
+      );
+  String trashConfirmEmptyFolder(String name) => _t(
+        '將空資料夾「$name」移到垃圾桶？',
+        'Move the empty folder “$name” to the trash?',
+      );
+  String trashConfirmFolderContents(String name, int notebooks, int folders) =>
+      _t(
+        '將「$name」以及其中的 $notebooks 本筆記本與 $folders 個子資料夾移到垃圾桶，30 天內可以還原。',
+        'Move “$name” along with its $notebooks '
+            '${_n(notebooks, 'notebook', 'notebooks')} and $folders '
+            '${_n(folders, 'subfolder', 'subfolders')} to the trash? '
+            'You can restore them within 30 days.',
+      );
+  String get trashEmpty => _t('垃圾桶是空的', 'The trash is empty');
+  String get trashHint => _t(
+        '垃圾桶中的項目會在 30 天後自動永久刪除',
+        'Items in the trash are permanently deleted after 30 days',
+      );
+  String get restore => _t('還原', 'Restore');
+  String get emptyTrash => _t('清空垃圾桶', 'Empty Trash');
+  String trashInfo(String date, int daysLeft) => _t(
+        '刪除於 $date・剩 $daysLeft 天',
+        'Deleted $date · $daysLeft ${_n(daysLeft, 'day', 'days')} left',
+      );
+  String confirmDeleteForever(String name) => _t(
+        '永久刪除「$name」？此操作無法復原。',
+        'Permanently delete “$name”? This can’t be undone.',
+      );
+  String confirmEmptyTrash(int n) => _t(
+        '永久刪除垃圾桶中的 $n 個項目？此操作無法復原。',
+        'Permanently delete $n ${_n(n, 'item', 'items')} in the trash? This can’t be undone.',
+      );
+  String restoredItem(String name) => _t('已還原「$name」', 'Restored “$name”');
+  String restoredItems(int n) =>
+      _t('已還原 $n 個項目', 'Restored $n ${_n(n, 'item', 'items')}');
   String dropHereToMove(String parent) =>
       _t('拖到這裡，移到「$parent」', 'Drop here to move to “$parent”');
 

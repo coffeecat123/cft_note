@@ -5,6 +5,7 @@ class NoteFolder {
   DateTime createdAt;
   DateTime updatedAt; // 最後修改時間 (改名 / 內容異動)，供排序使用
   String? parentFolderId; // 支援子資料夾 (null 代表最外層)
+  DateTime? deletedAt; // 移到垃圾桶的時間 (null = 正常資料夾)
 
   NoteFolder({
     required this.id,
@@ -12,6 +13,7 @@ class NoteFolder {
     required this.createdAt,
     DateTime? updatedAt,
     this.parentFolderId,
+    this.deletedAt,
   }) : updatedAt = updatedAt ?? createdAt;
 
   Map<String, dynamic> toJson() => {
@@ -20,6 +22,7 @@ class NoteFolder {
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
     'parentFolderId': parentFolderId,
+    'deletedAt': deletedAt?.toIso8601String(),
   };
 
   factory NoteFolder.fromJson(Map<String, dynamic> json) {
@@ -32,6 +35,7 @@ class NoteFolder {
       // 舊存檔沒有 updatedAt → 以建立時間代替
       updatedAt: DateTime.tryParse(json['updatedAt'] as String? ?? '') ?? created,
       parentFolderId: json['parentFolderId'] as String?,
+      deletedAt: DateTime.tryParse(json['deletedAt'] as String? ?? ''),
     );
   }
 }

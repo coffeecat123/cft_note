@@ -61,7 +61,7 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
     _tabTipTimer?.cancel();
     _tabTipShownFor = id;
     _tabTipKeys[id]?.currentState?.ensureTooltipVisible();
-    _tabTipTimer = Timer(const Duration(seconds: 3), _hideTabTip);
+    _tabTipTimer = Timer(const Duration(seconds: 4), _hideTabTip);
   }
 
   /// 標籤的詳細資訊：完整標題、所在資料夾、最後編輯時間
@@ -344,7 +344,7 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
                                   message: _tabTipMessage(nb),
                                   triggerMode: TooltipTriggerMode.manual,
                                   waitDuration: const Duration(milliseconds: 500),
-                                  showDuration: const Duration(seconds: 3),
+                                  showDuration: const Duration(seconds: 4),
                                   child: Container(
                                   margin: const EdgeInsets.only(
                                     top: 4,

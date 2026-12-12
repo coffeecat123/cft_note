@@ -17,6 +17,11 @@ class ShelfController extends ChangeNotifier {
   List<NoteFolder> folders = [];
   bool isLoading = true;
 
+  /// 垃圾桶：已「刪除」但尚未永久刪除的項目 (保留原本的資料夾關係，30 天後自動清除)
+  final List<Notebook> trashNotebooks = [];
+  final List<NoteFolder> trashFolders = [];
+  static const Duration trashRetention = Duration(days: 30);
+
   final List<Notebook> openTabs = [];
   int activeTabIndex = 0;
 
@@ -176,14 +181,17 @@ class ShelfController extends ChangeNotifier {
     }
 
     if (loadedFolders != null) {
-      folders = loadedFolders;
+      folders = loadedFolders.where((f) => f.deletedAt == null).toList();
+      trashFolders.addAll(loadedFolders.where((f) => f.deletedAt != null));
     }
     if (loaded != null && loaded.isNotEmpty) {
-      notebooks = loaded;
+      notebooks = loaded.where((n) => n.deletedAt == null).toList();
+      trashNotebooks.addAll(loaded.where((n) => n.deletedAt != null));
     } else {
       // 不預設建立筆記本：書架留空，由使用者自己新增 (避免刪光後重開又長出一本)
       notebooks = [];
     }
+    await _purgeExpiredTrash();
 
     try {
       final session = await StorageService.loadSession();
@@ -234,14 +242,16 @@ class ShelfController extends ChangeNotifier {
     final removed = Set<String>.of(_removedNotebookIds);
     _dirtyNotebookIds.clear();
     _removedNotebookIds.clear();
-    final changed = notebooks.where((n) => dirtyIds.contains(n.id)).toList();
+    // 垃圾桶裡的筆記本一樣存檔 (以 deletedAt 區分)，這樣重開 App 還找得回來
+    final all = [...notebooks, ...trashNotebooks];
+    final changed = all.where((n) => dirtyIds.contains(n.id)).toList();
     final failed = await StorageService.saveNotebooksIncremental(
-      all: notebooks,
+      all: all,
       changed: changed,
       removedIds: removed,
     );
     _dirtyNotebookIds.addAll(failed); // 編碼失敗的下次再試
-    await StorageService.saveFolders(folders);
+    await StorageService.saveFolders([...folders, ...trashFolders]);
     await StorageService.saveSession(
       openTabIds: openTabs.map((n) => n.id).toList(),
       activeTabIndex: activeTabIndex,
@@ -352,48 +362,234 @@ class ShelfController extends ChangeNotifier {
     );
   }
 
-  /// 刪除資料夾。
-  /// 預設 ([deleteContents] = false)：裡面的筆記本與子資料夾「移到上一層」，不會遺失。
-  /// 明確指定 [deleteContents] = true 才會連同所有子孫內容一併刪除。
-  Future<void> deleteFolder(String id, {bool deleteContents = false}) async {
-    final target = _folderById(id);
-    if (target == null) return;
-    final parentId = target.parentFolderId;
+  /// 刪除資料夾 (移到垃圾桶)。
+  /// 預設 ([deleteContents] = false)：裡面的筆記本與子資料夾「移到上一層」，只有資料夾本身進垃圾桶。
+  /// 明確指定 [deleteContents] = true 才會連同所有子孫內容一併移到垃圾桶。
+  Future<void> deleteFolder(String id, {bool deleteContents = false}) =>
+      moveToTrash(folderIds: [id], deleteContents: deleteContents);
 
-    final removedFolderIds = <String>{id};
-    final removedNotebooks = <Notebook>[];
-
-    if (deleteContents) {
-      removedFolderIds.addAll(_descendantFolderIds(id));
-      removedNotebooks.addAll(
-        notebooks.where((n) => removedFolderIds.contains(n.folderId)),
-      );
-      notebooks.removeWhere((n) => removedFolderIds.contains(n.folderId));
-      _removedNotebookIds.addAll(removedNotebooks.map((n) => n.id));
-      openTabs.removeWhere((n) => removedNotebooks.any((r) => r.id == n.id));
-    } else {
-      for (final n in notebooks) {
-        if (n.folderId == id) {
-          n.folderId = parentId;
-          _dirtyNotebookIds.add(n.id);
+  // ------------------------------------------
+  // 垃圾桶
+  // ------------------------------------------
+  /// 把筆記本 / 資料夾移到垃圾桶。
+  /// [deleteContents] 為 false 時，資料夾裡的內容會先移到上一層，只有資料夾本身進垃圾桶。
+  /// 資料夾連同內容進垃圾桶時，整棵子樹蓋同一個時間，還原 / 清除時會一起處理。
+  Future<void> moveToTrash({
+    Iterable<String> notebookIds = const [],
+    Iterable<String> folderIds = const [],
+    bool deleteContents = true,
+  }) async {
+    final nbSet = <String>{...notebookIds};
+    final fSet = <String>{};
+    for (final id in folderIds) {
+      final target = _folderById(id);
+      if (target == null) continue;
+      fSet.add(id);
+      if (deleteContents) {
+        fSet.addAll(_descendantFolderIds(id));
+      } else {
+        for (final n in notebooks) {
+          if (n.folderId == id) {
+            n.folderId = target.parentFolderId;
+            _dirtyNotebookIds.add(n.id);
+          }
+        }
+        for (final f in folders) {
+          if (f.parentFolderId == id) f.parentFolderId = target.parentFolderId;
         }
       }
-      for (final f in folders) {
-        if (f.parentFolderId == id) f.parentFolderId = parentId;
+    }
+    if (deleteContents) {
+      nbSet.addAll(
+        notebooks.where((n) => n.folderId != null && fSet.contains(n.folderId)).map((n) => n.id),
+      );
+    }
+
+    final movedNb = notebooks.where((n) => nbSet.contains(n.id)).toList();
+    final movedF = folders.where((f) => fSet.contains(f.id)).toList();
+    if (movedNb.isEmpty && movedF.isEmpty) return;
+
+    // 使用者正站在被刪的資料夾裡 → 退回最近一層沒被刪的上層 (必須在移出 folders 之前算)
+    String? cur = currentFolderId;
+    while (cur != null && fSet.contains(cur)) {
+      cur = _folderById(cur)?.parentFolderId;
+    }
+    currentFolderId = cur;
+
+    // 被刪項目原本所在的資料夾：內容有異動
+    for (final f in movedF) {
+      if (f.parentFolderId == null || !fSet.contains(f.parentFolderId)) {
+        _touchFolder(f.parentFolderId);
       }
     }
-
-    folders.removeWhere((f) => removedFolderIds.contains(f.id));
-
-    // 使用者正站在被刪的資料夾裡 → 退回安全位置 (原本會因 currentFolder 找不到而崩潰)
-    if (currentFolderId != null && removedFolderIds.contains(currentFolderId)) {
-      currentFolderId = parentId;
+    for (final n in movedNb) {
+      if (n.folderId == null || !fSet.contains(n.folderId)) _touchFolder(n.folderId);
     }
+
+    final now = DateTime.now();
+    for (final n in movedNb) {
+      n.deletedAt = now;
+      _dirtyNotebookIds.add(n.id);
+    }
+    for (final f in movedF) {
+      f.deletedAt = now;
+    }
+    notebooks.removeWhere((n) => nbSet.contains(n.id));
+    folders.removeWhere((f) => fSet.contains(f.id));
+    trashNotebooks.addAll(movedNb);
+    trashFolders.addAll(movedF);
+    openTabs.removeWhere((n) => nbSet.contains(n.id));
     _clampActiveTab();
 
     await _persist();
-    await _evictUnusedPdfs(removedNotebooks);
     notifyListeners();
+  }
+
+  Set<String> _trashDescendantFolderIds(String id) {
+    final result = <String>{};
+    final queue = <String>[id];
+    while (queue.isNotEmpty) {
+      final cur = queue.removeLast();
+      for (final f in trashFolders) {
+        if (f.parentFolderId == cur && result.add(f.id)) queue.add(f.id);
+      }
+    }
+    result.remove(id);
+    return result;
+  }
+
+  /// 垃圾桶最上層的資料夾 / 筆記本 (父層也在垃圾桶裡的，跟著父層一起處理，不單獨列出)
+  List<NoteFolder> get trashRootFolders {
+    final ids = trashFolders.map((f) => f.id).toSet();
+    final list = trashFolders
+        .where((f) => f.parentFolderId == null || !ids.contains(f.parentFolderId))
+        .toList();
+    list.sort((a, b) => b.deletedAt!.compareTo(a.deletedAt!));
+    return list;
+  }
+
+  List<Notebook> get trashRootNotebooks {
+    final ids = trashFolders.map((f) => f.id).toSet();
+    final list = trashNotebooks
+        .where((n) => n.folderId == null || !ids.contains(n.folderId))
+        .toList();
+    list.sort((a, b) => b.deletedAt!.compareTo(a.deletedAt!));
+    return list;
+  }
+
+  int get trashCount => trashRootFolders.length + trashRootNotebooks.length;
+
+  /// 垃圾桶中某資料夾 (含子孫) 的內容數量
+  ({int notebooks, int folders}) trashFolderContents(String id) {
+    final subs = _trashDescendantFolderIds(id);
+    return (
+      notebooks: trashNotebooks
+          .where((n) => n.folderId == id || subs.contains(n.folderId))
+          .length,
+      folders: subs.length,
+    );
+  }
+
+  /// 距離自動永久刪除還剩幾天 (至少 0)
+  int trashDaysLeft(DateTime? deletedAt) {
+    if (deletedAt == null) return 0;
+    final left = trashRetention - DateTime.now().difference(deletedAt);
+    if (left.isNegative) return 0;
+    return (left.inHours / 24).ceil();
+  }
+
+  /// 從垃圾桶還原。放回原本所在的資料夾；原資料夾已不存在就放回最外層。
+  /// 資料夾會連同當初一起進垃圾桶的內容一起還原。回傳還原了幾個項目。
+  Future<int> restoreFromTrash({
+    Iterable<String> notebookIds = const [],
+    Iterable<String> folderIds = const [],
+  }) async {
+    int count = 0;
+    for (final id in folderIds) {
+      final root = trashFolders.where((f) => f.id == id).firstOrNull;
+      if (root == null) continue;
+      final sub = <String>{id, ..._trashDescendantFolderIds(id)};
+      final pid = root.parentFolderId;
+      root.parentFolderId = (pid != null && _folderById(pid) != null) ? pid : null;
+      final fs = trashFolders.where((f) => sub.contains(f.id)).toList();
+      final nbs = trashNotebooks
+          .where((n) => n.folderId != null && sub.contains(n.folderId))
+          .toList();
+      for (final f in fs) {
+        f.deletedAt = null;
+      }
+      for (final n in nbs) {
+        n.deletedAt = null;
+        _dirtyNotebookIds.add(n.id);
+      }
+      trashFolders.removeWhere((f) => sub.contains(f.id));
+      trashNotebooks.removeWhere((n) => nbs.contains(n));
+      folders.addAll(fs);
+      notebooks.addAll(nbs);
+      _touchFolder(root.parentFolderId);
+      count++;
+    }
+    for (final id in notebookIds) {
+      final nb = trashNotebooks.where((n) => n.id == id).firstOrNull;
+      if (nb == null) continue;
+      final fid = nb.folderId;
+      if (fid == null || _folderById(fid) == null) nb.folderId = null;
+      nb.deletedAt = null;
+      _dirtyNotebookIds.add(nb.id);
+      trashNotebooks.remove(nb);
+      notebooks.add(nb);
+      _touchFolder(nb.folderId);
+      count++;
+    }
+    if (count > 0) {
+      await _persist();
+      notifyListeners();
+    }
+    return count;
+  }
+
+  /// 永久刪除垃圾桶中的項目 (資料夾連同內容)，並回收不再被引用的 PDF
+  Future<void> deleteForever({
+    Iterable<String> notebookIds = const [],
+    Iterable<String> folderIds = const [],
+  }) async {
+    final fSet = <String>{};
+    for (final id in folderIds) {
+      if (!trashFolders.any((f) => f.id == id)) continue;
+      fSet.add(id);
+      fSet.addAll(_trashDescendantFolderIds(id));
+    }
+    final nbSet = <String>{...notebookIds};
+    nbSet.addAll(
+      trashNotebooks.where((n) => n.folderId != null && fSet.contains(n.folderId)).map((n) => n.id),
+    );
+    final removed = trashNotebooks.where((n) => nbSet.contains(n.id)).toList();
+    if (removed.isEmpty && fSet.isEmpty) return;
+    trashNotebooks.removeWhere((n) => nbSet.contains(n.id));
+    trashFolders.removeWhere((f) => fSet.contains(f.id));
+    _removedNotebookIds.addAll(removed.map((n) => n.id));
+    await _persist();
+    await _evictUnusedPdfs(removed);
+    notifyListeners();
+  }
+
+  Future<void> emptyTrash() => deleteForever(
+        notebookIds: trashNotebooks.map((n) => n.id).toList(),
+        folderIds: trashFolders.map((f) => f.id).toList(),
+      );
+
+  /// 啟動時清掉超過保留期限的項目
+  Future<void> _purgeExpiredTrash() async {
+    final limit = DateTime.now().subtract(trashRetention);
+    bool expired(DateTime? d) => d != null && d.isBefore(limit);
+    final nbs = trashNotebooks.where((n) => expired(n.deletedAt)).toList();
+    final fs = trashFolders.where((f) => expired(f.deletedAt)).toList();
+    if (nbs.isEmpty && fs.isEmpty) return;
+    trashNotebooks.removeWhere((n) => nbs.contains(n));
+    trashFolders.removeWhere((f) => fs.contains(f));
+    _removedNotebookIds.addAll(nbs.map((n) => n.id));
+    await _persist();
+    await _evictUnusedPdfs(nbs);
   }
 
   // ------------------------------------------
@@ -558,16 +754,8 @@ class ShelfController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> deleteNotebook(String id) async {
-    final removed = notebooks.where((nb) => nb.id == id).toList();
-    notebooks.removeWhere((nb) => nb.id == id);
-    _removedNotebookIds.add(id);
-    openTabs.removeWhere((nb) => nb.id == id);
-    _clampActiveTab();
-    await _persist();
-    await _evictUnusedPdfs(removed);
-    notifyListeners();
-  }
+  /// 刪除筆記本 (移到垃圾桶)
+  Future<void> deleteNotebook(String id) => moveToTrash(notebookIds: [id]);
 
   Future<void> notifyNotebookUpdated() async {
     markNotebooksDirty(openTabs.map((n) => n.id));
@@ -590,7 +778,7 @@ class ShelfController extends ChangeNotifier {
   Future<void> _evictUnusedPdfs(List<Notebook> removed) async {
     if (removed.isEmpty) return;
     final stillUsed = <String>{
-      for (final nb in notebooks)
+      for (final nb in [...notebooks, ...trashNotebooks])
         for (final p in nb.pages)
           ?p.pdfFilePath,
     };

@@ -19,6 +19,7 @@ import 'folder_card.dart';
 import 'notebook_card.dart';
 import 'notebook_thumbnail.dart';
 import 'shelf_list_row.dart';
+import 'trash_page.dart';
 
 /// 拖曳時攜帶的資料：被拖的是筆記本還是資料夾
 class _DragItem {
@@ -40,6 +41,44 @@ class _ShelfPageState extends State<ShelfPage> {
 
   /// 是否正在拖曳項目 (用來顯示「移到上一層」的放置區)
   bool _dragging = false;
+
+  // ---- 多選模式 ----
+  bool _selecting = false;
+  final Set<String> _selNotebooks = {};
+  final Set<String> _selFolders = {};
+  int get _selCount => _selNotebooks.length + _selFolders.length;
+
+  void _enterSelection() => setState(() => _selecting = true);
+
+  void _exitSelection() => setState(() {
+        _selecting = false;
+        _selNotebooks.clear();
+        _selFolders.clear();
+      });
+
+  void _toggleSel(Set<String> set, String id) => setState(() {
+        if (!set.add(id)) set.remove(id);
+      });
+
+  /// 全選目前這一層；已經全選就改成取消全選
+  void _toggleSelectAll() {
+    final folders = _controller.currentFolders;
+    final notebooks = _controller.currentNotebooks;
+    final total = folders.length + notebooks.length;
+    setState(() {
+      if (total > 0 && _selCount == total) {
+        _selFolders.clear();
+        _selNotebooks.clear();
+      } else {
+        _selFolders
+          ..clear()
+          ..addAll(folders.map((f) => f.id));
+        _selNotebooks
+          ..clear()
+          ..addAll(notebooks.map((n) => n.id));
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -84,6 +123,41 @@ class _ShelfPageState extends State<ShelfPage> {
     if (mounted) _controller.refresh();
   }
 
+  void _openTrash() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => TrashPage(controller: _controller)),
+    );
+  }
+
+  /// 移到垃圾桶後的提示 (附「復原」)。[notebookIds] / [folderIds] 為最上層被刪的項目
+  void _showTrashedSnack(
+    int count, {
+    List<String> notebookIds = const [],
+    List<String> folderIds = const [],
+  }) {
+    if (!mounted) return;
+    final s = S.of(context);
+    final canUndo = notebookIds.isNotEmpty || folderIds.isNotEmpty;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(s.movedToTrash(count)),
+          duration: const Duration(seconds: 4),
+          action: canUndo
+              ? SnackBarAction(
+                  label: s.undo,
+                  onPressed: () => _controller.restoreFromTrash(
+                    notebookIds: notebookIds,
+                    folderIds: folderIds,
+                  ),
+                )
+              : null,
+        ),
+      );
+  }
+
   // ==========================================================
   // 對話框
   // ==========================================================
@@ -99,7 +173,7 @@ class _ShelfPageState extends State<ShelfPage> {
         title: Text(s.deleteFolder),
         content: Text(
           isEmpty
-              ? s.confirmDeleteEmptyFolder(folder.name)
+              ? s.trashConfirmEmptyFolder(folder.name)
               : s.deleteFolderMovesContents(
                   folder.name,
                   direct.notebooks,
@@ -121,8 +195,13 @@ class _ShelfPageState extends State<ShelfPage> {
             onPressed: () {
               _controller.deleteFolder(folder.id);
               Navigator.pop(ctx);
+              // 內容有搬到上一層時，「復原」只會還原空資料夾，所以只有空資料夾才附復原
+              _showTrashedSnack(
+                1,
+                folderIds: isEmpty ? [folder.id] : const [],
+              );
             },
-            child: Text(isEmpty ? s.delete : s.deleteFolder),
+            child: Text(isEmpty ? s.moveToTrash : s.deleteFolder),
           ),
         ],
       ),
@@ -139,7 +218,7 @@ class _ShelfPageState extends State<ShelfPage> {
       builder: (ctx) => AlertDialog(
         title: Text(s.deleteWithContentsTitle),
         content: Text(
-          s.permanentlyDeleteFolder(folder.name, all.notebooks, all.folders),
+          s.trashConfirmFolderContents(folder.name, all.notebooks, all.folders),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: Text(s.cancel)),
@@ -151,8 +230,12 @@ class _ShelfPageState extends State<ShelfPage> {
             onPressed: () {
               _controller.deleteFolder(folder.id, deleteContents: true);
               Navigator.pop(ctx);
+              _showTrashedSnack(
+                1 + all.notebooks + all.folders,
+                folderIds: [folder.id],
+              );
             },
-            child: Text(s.deletePermanently),
+            child: Text(s.moveToTrash),
           ),
         ],
       ),
@@ -239,7 +322,7 @@ class _ShelfPageState extends State<ShelfPage> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(s.deleteNotebook),
-        content: Text(s.confirmDeleteNotebook(notebook.title)),
+        content: Text(s.trashConfirmNotebook(notebook.title)),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: Text(s.cancel)),
           ElevatedButton(
@@ -250,8 +333,9 @@ class _ShelfPageState extends State<ShelfPage> {
             onPressed: () {
               _controller.deleteNotebook(notebook.id);
               Navigator.pop(ctx);
+              _showTrashedSnack(1, notebookIds: [notebook.id]);
             },
-            child: Text(s.delete),
+            child: Text(s.moveToTrash),
           ),
         ],
       ),
@@ -339,10 +423,232 @@ class _ShelfPageState extends State<ShelfPage> {
   }
 
   // ==========================================================
+  // 多選：搬移 / 刪除
+  // ==========================================================
+  Future<void> _moveSelected() async {
+    if (_selCount == 0) return;
+    final s = S.of(context);
+
+    // 資料夾樹 (含「我的筆記櫃」根層)
+    final entries = <({String? id, String name, int depth})>[
+      (id: null, name: s.myShelf, depth: 0),
+    ];
+    void walk(String? parent, int depth) {
+      final kids = _controller.folders
+          .where((f) => f.parentFolderId == parent)
+          .toList()
+        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      for (final f in kids) {
+        entries.add((id: f.id, name: f.name, depth: depth));
+        walk(f.id, depth + 1);
+      }
+    }
+
+    walk(null, 1);
+
+    bool enabled(String? target) =>
+        _selNotebooks.any((id) => _controller.canMoveNotebook(id, target)) ||
+        _selFolders.any((id) => _controller.canMoveFolder(id, target));
+
+    final picked = await showDialog<({String? id})>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.moveSelectedTitle),
+        contentPadding: const EdgeInsets.only(top: 8, bottom: 8),
+        content: SizedBox(
+          width: 320,
+          height: 360,
+          child: ListView(
+            children: [
+              for (final e in entries)
+                ListTile(
+                  dense: true,
+                  enabled: enabled(e.id),
+                  contentPadding: EdgeInsets.only(left: 16.0 + e.depth * 20, right: 16),
+                  leading: Icon(
+                    e.id == null ? Icons.home_outlined : Icons.folder_rounded,
+                    color: enabled(e.id) ? Colors.blueAccent : null,
+                  ),
+                  title: Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  onTap: () => Navigator.pop(ctx, (id: e.id)),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(s.cancel)),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+
+    final target = picked.id;
+    int moved = 0;
+    // 逐項檢查：前面的搬移可能影響後面的合法性 (例如互相搬進對方)
+    for (final id in _selFolders.toList()) {
+      if (_controller.canMoveFolder(id, target) &&
+          await _controller.moveFolder(id, target)) {
+        moved++;
+      }
+    }
+    for (final id in _selNotebooks.toList()) {
+      if (_controller.canMoveNotebook(id, target) &&
+          await _controller.moveNotebook(id, target)) {
+        moved++;
+      }
+    }
+    if (!mounted) return;
+    final targetName = target == null
+        ? s.myShelf
+        : (_controller.folders.where((f) => f.id == target).firstOrNull?.name ??
+            s.myShelf);
+    _exitSelection();
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(s.movedItemsTo(moved, targetName)),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+  }
+
+  void _deleteSelected() {
+    if (_selCount == 0) return;
+    final s = S.of(context);
+    final nbIds = _selNotebooks.toList();
+    final folderIds = _selFolders.toList();
+    int innerNb = 0, innerFolders = 0;
+    for (final id in folderIds) {
+      final c = _controller.folderContents(id, recursive: true);
+      innerNb += c.notebooks;
+      innerFolders += c.folders;
+    }
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(s.deleteSelectedTitle),
+        content: Text(
+          s.confirmDeleteSelected(nbIds.length, folderIds.length, innerNb, innerFolders),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(s.cancel)),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.redAccent,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () {
+              Navigator.pop(ctx);
+              _performDeleteSelected(nbIds, folderIds);
+            },
+            child: Text(s.moveToTrash),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _performDeleteSelected(
+    List<String> nbIds,
+    List<String> folderIds,
+  ) async {
+    // 資料夾連同內容一起進垃圾桶 (一次處理，還原時也是一整組)
+    await _controller.moveToTrash(notebookIds: nbIds, folderIds: folderIds);
+    if (!mounted) return;
+    _exitSelection();
+    _showTrashedSnack(
+      nbIds.length + folderIds.length,
+      notebookIds: nbIds,
+      folderIds: folderIds,
+    );
+  }
+
+  Widget _checkBadge(bool selected) => Container(
+        width: 22,
+        height: 22,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: selected ? Colors.blueAccent : context.cs.surface.withAlpha(210),
+          border: Border.all(
+            color: selected ? Colors.blueAccent : context.cs.outline,
+            width: 1.5,
+          ),
+        ),
+        child: selected
+            ? const Icon(Icons.check, size: 15, color: Colors.white)
+            : null,
+      );
+
+  /// 多選模式下把格狀卡片包起來：點一下切換選取，內部 (選單等) 不再回應點擊
+  Widget _selectableCard({
+    required bool selected,
+    required VoidCallback onTap,
+    required Widget child,
+    double radius = 12,
+  }) {
+    if (!_selecting) return child;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          IgnorePointer(child: child),
+          if (selected)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Colors.blueAccent.withAlpha(28),
+                    borderRadius: BorderRadius.circular(radius),
+                    border: Border.all(color: Colors.blueAccent, width: 2),
+                  ),
+                ),
+              ),
+            ),
+          Positioned(top: 6, left: 6, child: _checkBadge(selected)),
+        ],
+      ),
+    );
+  }
+
+  /// 多選模式下把清單列包起來
+  Widget _selectableRow({
+    required bool selected,
+    required VoidCallback onTap,
+    required Widget child,
+  }) {
+    if (!_selecting) return child;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Stack(
+        children: [
+          IgnorePointer(child: child),
+          if (selected)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ColoredBox(color: Colors.blueAccent.withAlpha(28)),
+              ),
+            ),
+          Positioned(
+            right: 9,
+            top: 0,
+            bottom: 0,
+            child: Center(child: _checkBadge(selected)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ==========================================================
   // 拖曳搬移
   // ==========================================================
   /// 長按後拖動。用長按而不是直接拖，才不會和捲動手勢打架。
   Widget _draggable(_DragItem item, Widget child) {
+    if (_selecting) return child; // 多選模式不拖曳
     return LongPressDraggable<_DragItem>(
       data: item,
       delay: const Duration(milliseconds: 300),
@@ -578,7 +884,13 @@ class _ShelfPageState extends State<ShelfPage> {
         surfaceTintColor: Colors.transparent,
         elevation: 0.5,
         // 返回箭頭也是放置目標：把項目拖到這裡 = 移到上一層
-        leading: inFolder
+        leading: _selecting
+            ? IconButton(
+                icon: Icon(Icons.close, color: cs.onSurface),
+                tooltip: s.cancelSelection,
+                onPressed: _exitSelection,
+              )
+            : inFolder
             ? _moveUpTarget(
                 (hot) => IconButton(
                   icon: Icon(
@@ -596,14 +908,46 @@ class _ShelfPageState extends State<ShelfPage> {
               )
             : null,
         title: Text(
-          _controller.currentFolder?.name ?? s.myShelf,
+          _selecting
+              ? s.selectedCount(_selCount)
+              : (_controller.currentFolder?.name ?? s.myShelf),
           style: TextStyle(
             fontWeight: FontWeight.bold,
             fontSize: 18,
             color: cs.onSurface,
           ),
         ),
-        actions: [
+        actions: _selecting
+            ? [
+                IconButton(
+                  tooltip: _selCount ==
+                              _controller.currentFolders.length +
+                                  _controller.currentNotebooks.length &&
+                          _selCount > 0
+                      ? s.deselectAll
+                      : s.selectAll,
+                  icon: Icon(Icons.select_all, color: cs.onSurface),
+                  onPressed: _toggleSelectAll,
+                ),
+                IconButton(
+                  tooltip: s.moveSelected,
+                  icon: Icon(
+                    Icons.drive_file_move_outline,
+                    color: _selCount == 0 ? cs.onSurface.withAlpha(80) : cs.onSurface,
+                  ),
+                  onPressed: _selCount == 0 ? null : _moveSelected,
+                ),
+                IconButton(
+                  tooltip: s.delete,
+                  icon: Icon(
+                    Icons.delete_outline,
+                    color: _selCount == 0 ? cs.onSurface.withAlpha(80) : Colors.redAccent,
+                  ),
+                  onPressed: _selCount == 0 ? null : _deleteSelected,
+                ),
+                const SizedBox(width: 4),
+              ]
+            : [
           // 繼續編輯：只放圖示 + 數量徽章，不佔標題空間 (文字改成長按提示)
           if (_controller.openTabs.isNotEmpty)
             IconButton(
@@ -623,8 +967,24 @@ class _ShelfPageState extends State<ShelfPage> {
                 _openNotebook(_controller.openTabs[idx]);
               },
             ),
+          IconButton(
+            tooltip: s.selectItems,
+            icon: Icon(Icons.checklist_rounded, color: cs.onSurface),
+            onPressed: _enterSelection,
+          ),
           _buildSortButton(),
           _buildViewToggle(),
+          // 垃圾桶 (有項目時顯示數量徽章)
+          IconButton(
+            tooltip: s.trash,
+            icon: _controller.trashCount > 0
+                ? Badge(
+                    label: Text('${_controller.trashCount}'),
+                    child: Icon(Icons.delete_outline, color: cs.onSurface),
+                  )
+                : Icon(Icons.delete_outline, color: cs.onSurface),
+            onPressed: _openTrash,
+          ),
           // ★ 全域設定 (主題 / 語言)
           IconButton(
             tooltip: s.settings,
@@ -664,6 +1024,10 @@ class _ShelfPageState extends State<ShelfPage> {
 
   /// 手機返回鍵：資料夾內 → 回上一層；首頁 → 二次確認後離開 App
   Future<void> _handleBack() async {
+    if (_selecting) {
+      _exitSelection();
+      return;
+    }
     if (_controller.currentFolderId != null) {
       _controller.exitFolder();
       return;
@@ -702,7 +1066,8 @@ class _ShelfPageState extends State<ShelfPage> {
       builder: (context, constraints) {
         final crossAxisCount = (constraints.maxWidth / 160).clamp(2, 6).toInt();
         // 總卡片數 = 1(新增卡片) + 資料夾數 + 筆記本數
-        final totalItems = 1 + currentFolders.length + currentNotebooks.length;
+        final lead = _selecting ? 0 : 1; // 多選模式不顯示「新增」卡片
+        final totalItems = lead + currentFolders.length + currentNotebooks.length;
 
         return GridView.builder(
           // 拖曳時頂端有放置區，多留一點空間避免蓋住第一排
@@ -715,9 +1080,9 @@ class _ShelfPageState extends State<ShelfPage> {
           ),
           itemCount: totalItems,
           itemBuilder: (context, index) {
-            if (index == 0) return _buildAddNewCard();
+            if (lead == 1 && index == 0) return _buildAddNewCard();
 
-            final itemIndex = index - 1;
+            final itemIndex = index - lead;
             if (itemIndex < currentFolders.length) {
               return _buildFolderGridItem(currentFolders[itemIndex]);
             }
@@ -732,12 +1097,16 @@ class _ShelfPageState extends State<ShelfPage> {
 
   Widget _buildFolderGridItem(NoteFolder folder) {
     final c = _controller.folderContents(folder.id);
-    final card = FolderCard(
-      folder: folder,
-      itemCount: c.notebooks + c.folders,
-      onTap: () => _controller.enterFolder(folder.id),
-      onRename: () => _renameFolder(folder),
-      onDelete: () => _showDeleteFolderDialog(folder),
+    final card = _selectableCard(
+      selected: _selFolders.contains(folder.id),
+      onTap: () => _toggleSel(_selFolders, folder.id),
+      child: FolderCard(
+        folder: folder,
+        itemCount: c.notebooks + c.folders,
+        onTap: () => _controller.enterFolder(folder.id),
+        onRename: () => _renameFolder(folder),
+        onDelete: () => _showDeleteFolderDialog(folder),
+      ),
     );
     return _folderDropTarget(
       folder,
@@ -746,14 +1115,18 @@ class _ShelfPageState extends State<ShelfPage> {
   }
 
   Widget _buildNotebookGridItem(Notebook notebook) {
-    final card = NotebookCard(
-      notebook: notebook,
-      onTap: () => _openNotebook(notebook),
-      onRename: () => _renameNotebook(notebook),
-      onDuplicate: () => _controller.duplicateNotebook(notebook),
-      onDelete: () => _showDeleteNotebookDialog(notebook),
-      onExport: () => _exportNotebook(notebook),
-      onExportNote: () => _exportNoteFile(notebook),
+    final card = _selectableCard(
+      selected: _selNotebooks.contains(notebook.id),
+      onTap: () => _toggleSel(_selNotebooks, notebook.id),
+      child: NotebookCard(
+        notebook: notebook,
+        onTap: () => _openNotebook(notebook),
+        onRename: () => _renameNotebook(notebook),
+        onDuplicate: () => _controller.duplicateNotebook(notebook),
+        onDelete: () => _showDeleteNotebookDialog(notebook),
+        onExport: () => _exportNotebook(notebook),
+        onExportNote: () => _exportNoteFile(notebook),
+      ),
     );
     return _draggable(
       _DragItem(isFolder: false, id: notebook.id, name: notebook.title),
@@ -771,7 +1144,8 @@ class _ShelfPageState extends State<ShelfPage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final showInfo = constraints.maxWidth >= 560;
-        final itemCount = 1 + folders.length + notebooks.length; // 1 = 新增列
+        final lead = _selecting ? 0 : 1; // 1 = 新增列 (多選模式不顯示)
+        final itemCount = lead + folders.length + notebooks.length;
 
         return Column(
           children: [
@@ -786,8 +1160,8 @@ class _ShelfPageState extends State<ShelfPage> {
                 padding: const EdgeInsets.only(bottom: 24),
                 itemCount: itemCount,
                 itemBuilder: (context, index) {
-                  if (index == 0) return _buildAddNewRow();
-                  final i = index - 1;
+                  if (lead == 1 && index == 0) return _buildAddNewRow();
+                  final i = index - lead;
                   if (i < folders.length) {
                     return _buildFolderRow(folders[i], showInfo);
                   }
@@ -858,7 +1232,7 @@ class _ShelfPageState extends State<ShelfPage> {
 
   Widget _buildFolderRow(NoteFolder folder, bool showInfo) {
     final c = _controller.folderContents(folder.id);
-    final row = ShelfListRow(
+    final rowWidget = ShelfListRow(
       leading: Icon(Icons.folder_rounded, size: 26, color: Colors.blueAccent.withAlpha(200)),
       name: folder.name,
       modifiedText: _formatDateTime(folder.updatedAt),
@@ -875,6 +1249,11 @@ class _ShelfPageState extends State<ShelfPage> {
         itemBuilder: (ctx) => FolderCard.menuItems(S.of(context)),
       ),
     );
+    final row = _selectableRow(
+      selected: _selFolders.contains(folder.id),
+      onTap: () => _toggleSel(_selFolders, folder.id),
+      child: rowWidget,
+    );
     return _folderDropTarget(
       folder,
       _draggable(_DragItem(isFolder: true, id: folder.id, name: folder.name), row),
@@ -883,7 +1262,7 @@ class _ShelfPageState extends State<ShelfPage> {
   }
 
   Widget _buildNotebookRow(Notebook nb, bool showInfo) {
-    final row = ShelfListRow(
+    final rowWidget = ShelfListRow(
       leading: _buildNotebookListIcon(nb),
       name: nb.title,
       modifiedText: _formatDateTime(nb.updatedAt),
@@ -902,6 +1281,11 @@ class _ShelfPageState extends State<ShelfPage> {
         },
         itemBuilder: (ctx) => NotebookCard.menuItems(S.of(context)),
       ),
+    );
+    final row = _selectableRow(
+      selected: _selNotebooks.contains(nb.id),
+      onTap: () => _toggleSel(_selNotebooks, nb.id),
+      child: rowWidget,
     );
     return _draggable(_DragItem(isFolder: false, id: nb.id, name: nb.title), row);
   }
