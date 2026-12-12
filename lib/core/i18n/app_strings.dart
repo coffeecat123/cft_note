@@ -326,8 +326,8 @@ class S {
 
   // 套索 / 截圖
   String get screenshot => _t('截圖', 'Screenshot');
-  String get pasteStrokes => _t('貼上筆跡', 'Paste strokes');
-  String get pasteImage => _t('貼上圖片', 'Paste image');
+  String get pasteStrokes => _t('貼上選取內容', 'Paste selection');
+  String get pasteImage => _t('貼上剪貼簿圖片', 'Paste clipboard image');
   String get screenshotOutsidePage =>
       _t('截圖失敗：圈選範圍在紙張之外', 'Screenshot failed: the selection is outside the page');
   String get screenshotNamePart => _t('截圖', 'screenshot');

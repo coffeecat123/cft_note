@@ -3981,8 +3981,11 @@ class CanvasController extends ChangeNotifier {
   /// 把剪貼簿內容 (筆劃 + 圖片) 貼到剛才點的位置 (以內容中心對齊，並保持在紙張內)，貼完自動選取方便拖動
   void pasteFromClipboard() {
     if (!hasClipboard) return;
-    // 剪貼簿只有一張圖 (從圖片模式複製的) → 貼完回到圖片模式；其餘貼完進套索的調整大小
-    final bool singleImage = _clipboard.isEmpty && _clipboardImages.length == 1;
+    // 目前就在圖片模式、且剪貼簿只有一張圖 → 貼完留在圖片模式；
+    // 其餘 (含套索只圈一張圖複製的) 貼完進套索的調整大小，不再偷偷切到圖片模式
+    final bool singleImage = _clipboard.isEmpty &&
+        _clipboardImages.length == 1 &&
+        currentTool == DrawingTool.image;
     final target = singleImage ? DrawingTool.image : DrawingTool.lasso;
     if (currentTool != target) setTool(target);
     Rect? b;
