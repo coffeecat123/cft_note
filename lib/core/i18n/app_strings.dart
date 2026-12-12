@@ -358,6 +358,7 @@ class S {
   String cutX(String x) => _t('已剪下 $x', 'Cut $x');
   String deletedX(String x) => _t('已刪除 $x', 'Deleted $x');
   String get pasted => _t('已貼上', 'Pasted');
+  String get nothingToPaste => _t('剪貼簿沒有可貼上的內容', 'Nothing to paste');
 
   // 筆刷
   String get brushStudio => _t('筆刷工作室 (Brush Studio)', 'Brush Studio');

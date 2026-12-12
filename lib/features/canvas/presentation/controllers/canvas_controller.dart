@@ -697,6 +697,11 @@ class CanvasController extends ChangeNotifier {
 
   // 套索「點一下」判定與浮動選單
   static const double _tapSlop = 10.0; // 螢幕像素；移動超過才算拖曳
+  static const double _pasteHoldInkSlop = 3.0; // 筆 / 螢光筆 / 橡皮擦：長按貼上的容許抖動 (螢幕像素)
+  double get _pasteHoldSlop =>
+      (currentTool == DrawingTool.lasso || currentTool == DrawingTool.image)
+          ? _tapSlop
+          : _pasteHoldInkSlop;
   static const Duration _longPressDelay = Duration(milliseconds: 500);
   Timer? _lassoLongPressTimer; // 空白處長按 → 顯示「貼上」
   Timer? _pasteHoldTimer; // 套索以外的工具：空白處長按 → 顯示「貼上」
@@ -3294,7 +3299,7 @@ class CanvasController extends ChangeNotifier {
 
     // 貼上長按：期間不能動。超出容許範圍就作廢，之後移回原點也不會再觸發
     if (_pasteHoldArmed &&
-        (position - _pasteHoldOrigin).distance >= _tapSlop) {
+        (position - _pasteHoldOrigin).distance >= _pasteHoldSlop) {
       _cancelPasteHold();
     }
 
@@ -3774,7 +3779,7 @@ class CanvasController extends ChangeNotifier {
         currentTool != DrawingTool.lasso &&
         !_isScalingLocked &&
         _pointerPositions.length == 1 &&
-        (_pointerPositions.values.first - screen).distance < _tapSlop &&
+        (_pointerPositions.values.first - screen).distance < _pasteHoldSlop &&
         (currentTool != DrawingTool.eraser || _currentErasedBatch.isEmpty);
 
     _pasteHoldTimer = Timer(_longPressDelay, () async {
@@ -3784,7 +3789,6 @@ class CanvasController extends ChangeNotifier {
       if (!isInsidePage(point)) return;
       final hasImage = await ClipboardImageService.hasImage();
       if (!stillHolding()) return; // 讀剪貼簿期間手指已離開 / 移動
-      if (!hasClipboard && !hasImage) return;
       _pasteHoldArmed = false;
       // 按著的這一點不是要畫的：放棄那個小點 / 形狀辨識
       _currentPoints.clear();
@@ -3794,6 +3798,15 @@ class CanvasController extends ChangeNotifier {
       eraserPosition = null;
       _lastEraseScenePoint = null;
       _clearHover();
+      if (!hasClipboard && !hasImage) {
+        // 剪貼簿是空的：和有選單時一樣結束這次手勢，改以提示告知
+        _gestureCancelled = true;
+        _isTouchPanning = false;
+        _isImagePanning = false;
+        activeRepaintNotifier.notifyListeners();
+        _showHudMessage(S.current.nothingToPaste, icon: Icons.content_paste_off);
+        return;
+      }
       lassoMenu = LassoMenuKind.paste;
       lassoMenuAnchor = screen;
       lassoMenuCanPasteStrokes = hasClipboard;
@@ -3824,7 +3837,14 @@ class CanvasController extends ChangeNotifier {
       final screen = _lassoDownScreen;
       final hasImage = await ClipboardImageService.hasImage();
       if (!stillHolding()) return; // 讀剪貼簿期間手指已離開 / 移動
-      if (!hasClipboard && !hasImage) return;
+      if (!hasClipboard && !hasImage) {
+        // 剪貼簿是空的：同樣結束長按，只給提示
+        clearSelection();
+        _isPotentialNewLasso = false;
+        _isLassoPanning = false;
+        _showHudMessage(S.current.nothingToPaste, icon: Icons.content_paste_off);
+        return;
+      }
       clearSelection();
       lassoMenu = LassoMenuKind.paste;
       lassoMenuAnchor = screen;
