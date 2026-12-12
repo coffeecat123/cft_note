@@ -36,16 +36,32 @@ class NotebookFileService {
     return true;
   }
 
-  /// 挑選 .cftnote 並還原成新筆記本 (尚未加進書架)；取消回傳 null，檔案無效丟出 FormatException。
+  /// 挑選 .cftnote 檔 (不讀取內容)；[allowMultiple] 為 true 時可一次選多個。
   /// 用 FileType.any 再自己驗證內容：自訂副檔名在 iOS 上常常被選擇器反灰而選不到。
-  static Future<Notebook?> pickAndRestore({String? folderId}) async {
+  static Future<List<({String name, String path})>> pickNoteFiles({
+    bool allowMultiple = false,
+  }) async {
+    // 這版 file_picker 的 pickFiles 本來就可多選 (沒有 allowMultiple 參數)；
+    // 只要一個檔時取第一個，行為和原本一致
     final files = await FilePicker.pickFiles(type: FileType.any);
-    if (files.isEmpty || files.first.path == null) return null;
+    final all = [
+      for (final f in files)
+        if (f.path != null) (name: f.name, path: f.path!),
+    ];
+    return allowMultiple || all.isEmpty ? all : [all.first];
+  }
 
-    final bundle = NotebookBundle.decode(
-      await File(files.first.path!).readAsBytes(),
-    );
+  /// 讀取並還原一個已挑好的 .cftnote (尚未加進書架)；檔案無效丟出 FormatException。
+  static Future<Notebook> restoreFile(String path, {String? folderId}) async {
+    final bundle = NotebookBundle.decode(await File(path).readAsBytes());
     if (bundle == null) throw const FormatException('not a .cftnote file');
     return bundle.restore(folderId: folderId);
+  }
+
+  /// 挑選 .cftnote 並還原成新筆記本 (尚未加進書架)；取消回傳 null，檔案無效丟出 FormatException。
+  static Future<Notebook?> pickAndRestore({String? folderId}) async {
+    final files = await pickNoteFiles();
+    if (files.isEmpty) return null;
+    return restoreFile(files.first.path, folderId: folderId);
   }
 }

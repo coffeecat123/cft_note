@@ -1572,12 +1572,31 @@ class _CanvasPageState extends State<CanvasPage> with WidgetsBindingObserver {
           tooltip: s.insertAfterThisPage,
           onSelected: (value) async {
             final before = _insertBefore;
+            final messenger = ScaffoldMessenger.of(context);
             if (value == 'blank') {
               _controller.insertBlankPage(before: before);
             } else if (value == 'pdf') {
-              final pages = await PdfService.pickAndRenderPdf();
-              if (pages != null && pages.isNotEmpty) {
-                await _controller.insertPdfPages(pages, before: before);
+              try {
+                final files = await PdfService.pickPdfFiles();
+                if (files.isEmpty) return;
+                messenger.hideCurrentSnackBar();
+                messenger.showSnackBar(
+                  SnackBar(
+                    content: Text(s.importingPdf),
+                    duration: const Duration(minutes: 5), // 處理完會主動收起
+                  ),
+                );
+                final picked = await PdfService.loadPdfFile(
+                  name: files.first.name,
+                  path: files.first.path,
+                );
+                if (picked.pages.isNotEmpty) {
+                  await _controller.insertPdfPages(picked.pages, before: before);
+                }
+                messenger.hideCurrentSnackBar();
+              } catch (e) {
+                messenger.hideCurrentSnackBar();
+                messenger.showSnackBar(SnackBar(content: Text(s.importPdfFailed)));
               }
             } else if (value == 'image') {
               await _pickImageAsNewPage(before);

@@ -285,19 +285,57 @@ class _ShelfPageState extends State<ShelfPage> {
     }
   }
 
+  /// 選一個或多個筆記檔 (.cftnote)，各自還原成可編輯的筆記本，放在目前所在的資料夾。
+  /// 一個一個依序處理，單檔失敗 (例如不是筆記檔) 不影響其他檔。
   Future<void> _importNoteFile() async {
-    final s = S.of(context);
     final messenger = ScaffoldMessenger.of(context);
+    final List<({String name, String path})> files;
     try {
-      final nb = await NotebookFileService.pickAndRestore(
-        folderId: _controller.currentFolderId,
-      );
-      if (nb == null) return;
-      await _controller.addRestoredNotebook(nb);
-      if (mounted) messenger.showSnackBar(SnackBar(content: Text(s.editableRestored)));
+      files = await NotebookFileService.pickNoteFiles(allowMultiple: true);
     } catch (_) {
-      if (mounted) messenger.showSnackBar(SnackBar(content: Text(s.importNoteFailed)));
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(S.of(context).importNoteFailed)));
+      }
+      return;
     }
+    if (files.isEmpty) return;
+
+    int ok = 0, failed = 0;
+    for (int i = 0; i < files.length; i++) {
+      if (!mounted) return;
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            files.length > 1
+                ? S.of(context).importingNotes(i + 1, files.length)
+                : S.of(context).importingNote,
+          ),
+          duration: const Duration(minutes: 5), // 處理完會主動收起
+        ),
+      );
+      try {
+        final nb = await NotebookFileService.restoreFile(
+          files[i].path,
+          folderId: _controller.currentFolderId,
+        );
+        await _controller.addRestoredNotebook(nb);
+        ok++;
+      } catch (_) {
+        failed++;
+      }
+    }
+
+    if (!mounted) return;
+    final s = S.of(context);
+    messenger.hideCurrentSnackBar();
+    final String msg;
+    if (files.length == 1) {
+      msg = failed > 0 ? s.importNoteFailed : s.editableRestored;
+    } else {
+      msg = s.importedNotes(ok, failed);
+    }
+    messenger.showSnackBar(SnackBar(content: Text(msg)));
   }
 
   // ==========================================================
@@ -989,33 +1027,76 @@ class _ShelfPageState extends State<ShelfPage> {
     );
   }
 
-  /// 選一個 PDF，直接建立成新筆記本 (以檔名為標題)，放在目前所在的資料夾
+  /// 選一個或多個 PDF，各自建立成新筆記本 (以檔名為標題)，放在目前所在的資料夾。
+  /// 一個一個依序處理，單檔失敗不影響其他檔。
   Future<void> _importPdfAsNotebook() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final List<({String name, String path})> files;
     try {
-      final picked = await PdfService.pickPdfWithName(restoreBundle: true);
-      if (picked == null) return;
-      // 本 App 匯出的「可編輯 PDF」：還原成原本的筆記本 (筆跡仍可編輯)
-      if (picked.bundle != null) {
-        final nb = await picked.bundle!.restore(folderId: _controller.currentFolderId);
-        await _controller.addRestoredNotebook(nb);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(S.of(context).editableRestored)),
-          );
-        }
-        return;
-      }
-      if (picked.pages.isEmpty) return;
-      await _controller.createNotebookFromPdf(
-        title: picked.title,
-        pdfPages: picked.pages,
-      );
+      files = await PdfService.pickPdfFiles(allowMultiple: true);
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(S.of(context).importPdfFailed)),
-      );
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(S.of(context).importPdfFailed)));
+      }
+      return;
     }
+    if (files.isEmpty) return;
+
+    int ok = 0, failed = 0;
+    bool restoredSingle = false;
+    for (int i = 0; i < files.length; i++) {
+      if (!mounted) return;
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            files.length > 1
+                ? S.of(context).importingPdfs(i + 1, files.length)
+                : S.of(context).importingPdf,
+          ),
+          duration: const Duration(minutes: 5), // 處理完會主動收起
+        ),
+      );
+      try {
+        final picked = await PdfService.loadPdfFile(
+          name: files[i].name,
+          path: files[i].path,
+          restoreBundle: true,
+        );
+        // 本 App 匯出的「可編輯 PDF」：還原成原本的筆記本 (筆跡仍可編輯)
+        if (picked.bundle != null) {
+          final nb = await picked.bundle!.restore(folderId: _controller.currentFolderId);
+          await _controller.addRestoredNotebook(nb);
+          restoredSingle = true;
+          ok++;
+          continue;
+        }
+        if (picked.pages.isEmpty) {
+          failed++;
+          continue;
+        }
+        await _controller.createNotebookFromPdf(
+          title: picked.title,
+          pdfPages: picked.pages,
+        );
+        ok++;
+      } catch (e) {
+        failed++;
+      }
+    }
+
+    if (!mounted) return;
+    final s = S.of(context);
+    messenger.hideCurrentSnackBar();
+    if (files.length == 1) {
+      if (failed > 0) {
+        messenger.showSnackBar(SnackBar(content: Text(s.importPdfFailed)));
+      } else if (restoredSingle) {
+        messenger.showSnackBar(SnackBar(content: Text(s.editableRestored)));
+      }
+      return;
+    }
+    messenger.showSnackBar(SnackBar(content: Text(s.importedPdfs(ok, failed))));
   }
 
   Widget _buildAddNewRow() {

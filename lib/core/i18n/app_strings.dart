@@ -180,6 +180,18 @@ class S {
       _t('點上方「＋」卡片開始吧', 'tap the “+” card to get started');
   String get newItem => _t('新增項目', 'New Item');
   String get importPdf => _t('匯入 PDF', 'Import PDF');
+  String get importingNote => _t('匯入筆記檔中…', 'Importing note file…');
+  String importingNotes(int i, int n) =>
+      _t('匯入筆記檔中 ($i / $n)…', 'Importing note file ($i / $n)…');
+  String importedNotes(int ok, int failed) => failed == 0
+      ? _t('已匯入 $ok 個筆記檔', 'Imported $ok note files')
+      : _t('已匯入 $ok 個筆記檔，$failed 個失敗', 'Imported $ok note files, $failed failed');
+  String get importingPdf => _t('匯入 PDF 中…', 'Importing PDF…');
+  String importingPdfs(int i, int n) =>
+      _t('匯入 PDF 中 ($i / $n)…', 'Importing PDF ($i / $n)…');
+  String importedPdfs(int ok, int failed) => failed == 0
+      ? _t('已匯入 $ok 個 PDF', 'Imported $ok PDFs')
+      : _t('已匯入 $ok 個 PDF，$failed 個失敗', 'Imported $ok PDFs, $failed failed');
   String get importPdfFailed =>
       _t('無法匯入這個 PDF', 'Could not import this PDF');
   String get notebookName => _t('筆記本名稱', 'Notebook name');

@@ -178,31 +178,58 @@ class PdfService {
     return picked?.pages;
   }
 
+  /// 挑選本機 PDF 檔 (不開啟、不渲染)；[allowMultiple] 為 true 時可一次選多個。
+  /// 只回傳檔名與路徑，之後用 [loadPdfFile] 一個一個處理，單檔失敗不影響其他檔。
+  static Future<List<({String name, String path})>> pickPdfFiles({
+    bool allowMultiple = false,
+  }) async {
+    // 這版 file_picker 的 pickFiles 本來就可多選 (沒有 allowMultiple 參數)；
+    // 只要一個檔時取第一個，行為和原本一致
+    final files = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['pdf'],
+    );
+    final all = [
+      for (final f in files)
+        if (f.path != null) (name: f.name, path: f.path!),
+    ];
+    return allowMultiple || all.isEmpty ? all : [all.first];
+  }
+
   /// 挑選本機 PDF：回傳「不含副檔名的檔名」與各頁資訊 (書架直接匯入成新筆記本時用)
   ///
   /// [restoreBundle] 為 true 時，若這是本 App 匯出的「可編輯 PDF」(內嵌筆記資料)，
   /// 不渲染頁面，直接回傳 bundle (pages 為空) 讓呼叫端還原成可編輯筆記本。
   static Future<({String title, List<PdfPageData> pages, NotebookBundle? bundle})?>
       pickPdfWithName({bool restoreBundle = false}) async {
-    final files = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['pdf'],
+    final files = await pickPdfFiles();
+    if (files.isEmpty) return null;
+    return loadPdfFile(
+      name: files.first.name,
+      path: files.first.path,
+      restoreBundle: restoreBundle,
     );
+  }
 
-    if (files.isEmpty || files.first.path == null) return null;
-
-    final String title = files.first.name.replaceFirst(
+  /// 開啟一個已挑好的 PDF 檔並抽取各頁資訊 (見 [pickPdfWithName])。失敗會丟出例外。
+  static Future<({String title, List<PdfPageData> pages, NotebookBundle? bundle})>
+      loadPdfFile({
+    required String name,
+    required String path,
+    bool restoreBundle = false,
+  }) async {
+    final String title = name.replaceFirst(
       RegExp(r'\.pdf$', caseSensitive: false),
       '',
     );
     if (restoreBundle) {
       final bundle = NotebookBundle.tryExtract(
-        await File(files.first.path!).readAsBytes(),
+        await File(path).readAsBytes(),
       );
       if (bundle != null) return (title: title, pages: const <PdfPageData>[], bundle: bundle);
     }
     // ★ 先複製進 App 倉庫，之後一律用倉庫內的檔名
-    final String filePath = await _importCopy(files.first.path!);
+    final String filePath = await _importCopy(path);
     final PdfDocument document;
     try {
       document = await _getDocument(filePath);
